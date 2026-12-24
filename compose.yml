@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup.sh first}
+      TRESEN_DB_PASSWORD: ${TRESEN_DB_PASSWORD:?run scripts/setup.sh first}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "psql -U postgres -d tresen -c 'select 1'"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+  app:
+    build: .
+    environment:
+      TRESEN_DB: postgresql+psycopg://tresen:${TRESEN_DB_PASSWORD}@db/tresen
+      TRESEN_SECRET: ${TRESEN_SECRET:?run scripts/setup.sh first}
+      TRESEN_URL: ${TRESEN_URL:-http://localhost:8000}
+      TRESEN_SIGNUPS: ${TRESEN_SIGNUPS:-first}
+      TRESEN_DEMOS_PER_DAY: ${TRESEN_DEMOS_PER_DAY:-0}
+      TRESEN_MODEL: ${TRESEN_MODEL:-anthropic/claude-haiku-5.5}
+      TRESEN_MODEL_URL: ${TRESEN_MODEL_URL:-https://openrouter.ai/api/v1}
+      TRESEN_MODEL_KEY: ${TRESEN_MODEL_KEY:-}
+      TRESEN_SMTP_URL: ${TRESEN_SMTP_URL:-}
+      TRESEN_MAIL_FROM: ${TRESEN_MAIL_FROM:-front desk <noreply@localhost>}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  data:

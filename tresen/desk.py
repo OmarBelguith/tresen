@@ -1,0 +1,305 @@
+"""What happens to a conversation: messages come in, the agent or a person answers, bookings are made."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from . import db as d
+from .agent import EMAIL, PHONE, Decision, Situation, as_json, decide, from_json
+from .calendar import free_slots
+from .db import Company, CompanyBudget, Database, iso, parse
+from .gateway import CapReached, Gateway, ModelUnavailable
+from .texts import text, when
+
+MAX_MESSAGE = 2000
+MAX_VISITOR_MESSAGES = 60  # per conversation and day
+STAGES = ("new", "talking", "booked", "won", "lost")
+
+
+class Refused(ValueError):
+    """The message is safe to show."""
+
+
+class SlotTaken(Refused):
+    pass
+
+
+class Desk:
+    def __init__(self, db: Database, model: str, secret: str, base_url: str = "http://localhost:8000",
+                 clock: Callable[[], datetime] = d.now, gateway: Callable[[int], Gateway] | None = None, checks: bool = True):
+        self.db, self.secret, self.base_url, self.clock, self.checks = db, secret.encode(), base_url.rstrip("/"), clock, checks
+        self.gateway = gateway or (lambda company_id: Gateway(model, CompanyBudget(db, company_id)))
+
+    # ---------- the visitor's side ----------
+
+    def token(self, company_id: int, conversation_id: int) -> str:
+        """Whoever holds it may read and continue this one conversation."""
+        mac = hmac.new(self.secret, f"visitor:{company_id}:{conversation_id}".encode(), hashlib.sha256).hexdigest()
+        return f"{conversation_id}.{mac}"
+
+    def conversation_of(self, company_id: int, token: str) -> int:
+        number = token.partition(".")[0]
+        if not (number.isascii() and number.isdigit()) or not hmac.compare_digest(self.token(company_id, int(number)).encode(), token.encode()):
+            raise Refused("This chat link is not valid.")
+        return int(number)
+
+    def start(self, company_id: int, message: str, channel: str = "chat", name: str = "", email: str = "", phone: str = "") -> int:
+        at = iso(self.clock())
+        with self.db.company(company_id) as t:
+            contact_id = t.add(d.contacts, name=name.strip()[:120], email=email.strip()[:200], phone=phone.strip()[:60], source=channel,
+                               created_at=at)
+            conversation_id = t.add(d.conversations, contact_id=contact_id, channel=channel, updated_at=at)
+        self.visitor_writes(company_id, conversation_id, message)
+        return conversation_id
+
+    def visitor_writes(self, company_id: int, conversation_id: int, message: str) -> None:
+        message = message.strip()
+        if not message:
+            raise Refused("Please write something.")
+        if len(message) > MAX_MESSAGE:
+            raise Refused(f"Please keep a message under {MAX_MESSAGE} characters.")
+        with self.db.company(company_id) as t:
+            t.lock()
+            conversation = t.one(d.conversations, conversation_id)
+            day_ago = iso(self.clock() - timedelta(days=1))
+            if len(t.rows(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "visitor",
+                          d.messages.c.at > day_ago)) >= MAX_VISITOR_MESSAGES:
+                raise Refused("That is a lot of messages for one day. A colleague will get back to you.")
+            t.add(d.messages, conversation_id=conversation_id, author="visitor", text=message, at=iso(self.clock()))
+            t.remove(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "draft")  # out of date now
+            self._learn_contact(t, conversation, message)
+            status = "waiting" if conversation["status"] == "closed" else conversation["status"]
+            t.change(d.conversations, conversation_id, updated_at=iso(self.clock()), status=status,
+                     reason="Wrote again after the conversation was closed." if status != conversation["status"] else conversation["reason"])
+            t.unschedule("followup", conversation_id)
+            if status == "agent":
+                t.schedule("answer", conversation_id, d.now())
+
+    def _learn_contact(self, t: Company, conversation: dict, message: str) -> None:
+        contact = t.one(d.contacts, conversation["contact_id"])
+        found = {"email": EMAIL.search(message), "phone": PHONE.search(EMAIL.sub("", message))}
+        news = {k: m[0].strip() for k, m in found.items() if m and not contact[k]}
+        if news:
+            t.change(d.contacts, contact["id"], **news)
+
+    # ---------- the agent's side ----------
+
+    def answer(self, company_id: int, conversation_id: int) -> None:
+        """Let the agent answer what the visitor wrote last. Runs in the worker; may run twice without harm."""
+        for _ in range(3):
+            with self.db.company(company_id) as t:
+                conversation = t.one(d.conversations, conversation_id)
+                situation, seen = self._situation(t, conversation)
+            if conversation["status"] != "agent" or not situation.messages or situation.messages[-1]["author"] != "visitor":
+                return
+            try:
+                decision = decide(situation, self.gateway(company_id), self.checks)
+            except CapReached:
+                decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up.")
+            except ModelUnavailable as exc:
+                decision = Decision("hand_over", conversation["language"], reason=str(exc))
+            try:
+                with self.db.company(company_id) as t:
+                    t.lock()
+                    conversation = t.one(d.conversations, conversation_id)
+                    t.change(d.conversations, conversation_id, cost_usd=conversation["cost_usd"] + decision.cost_usd)
+                    newest = t.rows(d.messages, d.messages.c.conversation_id == conversation_id, order=[d.messages.c.id.desc()], limit=1)[0]
+                    if newest["id"] != seen or conversation["status"] != "agent":
+                        return  # the visitor wrote again, which has its own job, or a person took over
+                    if t.profile()["mode"] == "live" or decision.move == "hand_over":
+                        self._carry_out(t, conversation, decision, "agent")
+                    else:
+                        t.add(d.messages, conversation_id=conversation_id, author="draft", text=self._preview(t, conversation, decision),
+                              detail=as_json(decision), at=iso(self.clock()))
+                return
+            except SlotTaken:
+                continue  # someone was faster: think again with the new calendar
+        with self.db.company(company_id) as t:
+            self._carry_out(t, t.one(d.conversations, conversation_id), Decision("hand_over", reason="The chosen times kept filling up."), "agent")
+
+    def _situation(self, t: Company, conversation: dict) -> tuple[Situation, int]:
+        company = t.profile()
+        zone = ZoneInfo(company["timezone"])
+        messages = t.rows(d.messages, d.messages.c.conversation_id == conversation["id"], d.messages.c.author != "draft")
+        booking = self._upcoming(t, conversation["id"])
+        if booking:
+            start, end = parse(booking["start"]), parse(booking["end"])
+            booking = {**booking, "from": start, "until": end, "local": start.astimezone(zone)}
+        return Situation(company, t.rows(d.services), t.rows(d.facts), t.one(d.contacts, conversation["contact_id"]), messages, booking,
+                         self._busy(t), self.clock().astimezone(zone)), messages[-1]["id"] if messages else 0
+
+    def _upcoming(self, t: Company, conversation_id: int) -> dict | None:
+        found = t.rows(d.bookings, d.bookings.c.conversation_id == conversation_id, d.bookings.c.status == "booked",
+                       d.bookings.c.start > iso(self.clock()))
+        return found[-1] if found else None
+
+    def _busy(self, t: Company, without: int | None = None) -> list[tuple[datetime, datetime]]:
+        rows = t.rows(d.bookings, d.bookings.c.status == "booked", d.bookings.c.end > iso(self.clock()))
+        return [(parse(b["start"]), parse(b["end"])) for b in rows if b["id"] != without]
+
+    def _preview(self, t: Company, conversation: dict, x: Decision) -> str:
+        if x.move == "reply":
+            return x.text
+        name, service, start = self._names(t, conversation, x)
+        return text(name, x.language, service=service, when=when(start, x.language))
+
+    def _names(self, t: Company, conversation: dict, x: Decision) -> tuple[str, str, datetime]:
+        zone = ZoneInfo(t.profile()["timezone"])
+        booking = self._upcoming(t, conversation["id"])
+        if x.move != "book" and booking is None:
+            raise Refused("The booking no longer exists.")
+        if x.move == "cancel_booking":
+            return "cancelled", booking["service"], parse(booking["start"]).astimezone(zone)
+        service = t.one(d.services, x.service_id)["name"] if x.move == "book" else booking["service"]
+        return ("booked" if x.move == "book" else "moved"), service, x.start.astimezone(zone)
+
+    def _carry_out(self, t: Company, conversation: dict, x: Decision, actor: str) -> None:
+        """Turn a decision into bookings and messages, all in one transaction."""
+        number = conversation["id"]
+        if x.contact:
+            t.change(d.contacts, conversation["contact_id"], **x.contact)
+        contact = t.one(d.contacts, conversation["contact_id"])
+        if x.move == "hand_over":
+            words = text("handover", x.language)
+            if not contact["email"] and not contact["phone"]:
+                words += text("leave_contact", x.language)
+            t.change(d.conversations, number, status="waiting", reason=x.reason or "The agent asked for a person.", language=x.language)
+        else:
+            words = self._preview(t, conversation, x)
+            t.change(d.conversations, number, language=x.language)
+            if x.move in ("book", "change_booking"):
+                self._put_in_calendar(t, conversation, x, actor)
+            elif x.move == "cancel_booking":
+                t.change(d.bookings, self._upcoming(t, number)["id"], status="cancelled")
+                t.change(d.contacts, contact["id"], stage="talking")
+            elif contact["stage"] == "new":
+                t.change(d.contacts, contact["id"], stage="talking")
+        t.note(actor, x.move, conversation=number, reason=x.reason, sources=x.sources, objections=x.objections)
+        detail = {"move": x.move, "sources": x.sources, "stopped": x.objections, "looked_up": x.looked_up, "approved_by": "" if actor == "agent" else actor}
+        self._say(t, conversation, "agent", words, detail, mail=x.move in ("book", "change_booking", "cancel_booking"))
+
+    def _put_in_calendar(self, t: Company, conversation: dict, x: Decision, actor: str) -> None:
+        old = self._upcoming(t, conversation["id"]) if x.move == "change_booking" else None
+        service = t.one(d.services, x.service_id)
+        self.check_free(t, service["minutes"], x.start, without=old["id"] if old else None)
+        times = {"start": iso(x.start), "end": iso(x.start + timedelta(minutes=service["minutes"]))}
+        if old:
+            t.change(d.bookings, old["id"], **times)
+        else:
+            t.add(d.bookings, contact_id=conversation["contact_id"], conversation_id=conversation["id"], service_id=service["id"],
+                  service=service["name"], made_by=actor, **times)
+        t.change(d.contacts, conversation["contact_id"], stage="booked")
+
+    def check_free(self, t: Company, minutes: int, start: datetime, without: int | None = None) -> None:
+        """Holds the company's lock until the transaction ends, so two bookings cannot take the same time."""
+        t.lock()
+        company = t.profile()
+        day = start.astimezone(ZoneInfo(company["timezone"])).date()
+        if start not in free_slots(company, minutes, self._busy(t, without), day, day, self.clock()):
+            raise SlotTaken("That time is no longer free.")
+
+    def _say(self, t: Company, conversation: dict, author: str, words: str, detail: dict, mail: bool = False) -> None:
+        at = self.clock()
+        t.add(d.messages, conversation_id=conversation["id"], author=author, text=words, detail=detail, at=iso(at))
+        t.change(d.conversations, conversation["id"], updated_at=iso(at))
+        contact, company = t.one(d.contacts, conversation["contact_id"]), t.profile()
+        if (mail or conversation["channel"] == "form" or author == "person") and contact["email"]:
+            self._mail(t, contact, company, f"{words}\n\n{self.link(company, conversation['id'])}")
+        wants_followup = company["followup_hours"] and contact["email"] and not conversation["followed_up"]
+        if wants_followup and author == "agent" and t.one(d.conversations, conversation["id"])["status"] == "agent":
+            t.schedule("followup", conversation["id"], d.now() + timedelta(hours=company["followup_hours"]))
+
+    def link(self, company: dict, conversation_id: int) -> str:
+        return f"{self.base_url}/chat/{company['slug']}#{self.token(company['id'], conversation_id)}"
+
+    def _mail(self, t: Company, contact: dict, company: dict, words: str) -> None:
+        mail_id = t.add(d.outbox, contact_id=contact["id"], to=contact["email"], subject=company["name"], text=words, at=iso(self.clock()))
+        t.schedule("mail", mail_id, d.now())
+
+    def follow_up(self, company_id: int, conversation_id: int) -> None:
+        """One reminder to someone who asked and went quiet without booking. Off unless the company turns it on."""
+        with self.db.company(company_id) as t:
+            t.lock()
+            conversation, company = t.one(d.conversations, conversation_id), t.profile()
+            contact = t.one(d.contacts, conversation["contact_id"])
+            quiet = conversation["status"] == "agent" and not conversation["followed_up"] and contact["stage"] in ("new", "talking")
+            if not (quiet and contact["email"] and company["followup_hours"]):
+                return
+            t.change(d.conversations, conversation_id, followed_up=True)
+            self._mail(t, contact, company, text("followup", conversation["language"], name=contact["name"], company=company["name"],
+                                                 link=self.link(company, conversation_id)))
+            t.note("agent", "follow_up", conversation=conversation_id)
+
+    # ---------- the team's side ----------
+
+    def approve(self, company_id: int, conversation_id: int, person: str, edited: str | None = None) -> None:
+        with self.db.company(company_id) as t:
+            t.lock()
+            conversation, draft = t.one(d.conversations, conversation_id), self._draft(t, conversation_id)
+            x = from_json(draft["detail"])
+            if edited is not None and x.move == "reply":
+                x.text = edited.strip() or x.text
+            t.remove(d.messages, d.messages.c.id == draft["id"])
+            self._carry_out(t, conversation, x, person)
+
+    def _draft(self, t: Company, conversation_id: int) -> dict:
+        found = t.rows(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "draft")
+        if not found:
+            raise Refused("There is no draft any more. The visitor may have written again.")
+        return found[-1]
+
+    def person_writes(self, company_id: int, conversation_id: int, person: str, words: str) -> None:
+        if not words.strip():
+            raise Refused("Please write something.")
+        with self.db.company(company_id) as t:
+            conversation = t.one(d.conversations, conversation_id)
+            self._set_status(t, conversation_id, "person", person)
+            self._say(t, conversation, "person", words.strip(), {"name": person})
+
+    def set_status(self, company_id: int, conversation_id: int, status: str, person: str) -> None:
+        with self.db.company(company_id) as t:
+            t.lock()
+            self._set_status(t, conversation_id, status, person)
+            last = t.rows(d.messages, d.messages.c.conversation_id == conversation_id, order=[d.messages.c.id.desc()], limit=1)
+            if status == "agent" and last and last[0]["author"] == "visitor":
+                t.schedule("answer", conversation_id, d.now())
+
+    def _set_status(self, t: Company, conversation_id: int, status: str, person: str) -> None:
+        t.remove(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "draft")
+        t.unschedule("followup", conversation_id)
+        t.change(d.conversations, conversation_id, status=status, reason="")
+        t.note(person, f"status_{status}", conversation=conversation_id)
+
+    def cancel_booking(self, company_id: int, booking_id: int, person: str) -> None:
+        with self.db.company(company_id) as t:
+            t.lock()
+            booking = t.one(d.bookings, booking_id)
+            if booking["status"] != "booked":
+                raise Refused("This appointment is already cancelled.")
+            t.change(d.bookings, booking_id, status="cancelled")
+            t.change(d.contacts, booking["contact_id"], stage="talking")
+            t.note(person, "cancel_booking", booking=booking_id)
+            if booking["conversation_id"]:
+                conversation = t.one(d.conversations, booking["conversation_id"])
+                at = parse(booking["start"]).astimezone(ZoneInfo(t.profile()["timezone"]))
+                words = text("cancelled", conversation["language"], service=booking["service"], when=when(at, conversation["language"]))
+                self._say(t, conversation, "person", words, {"name": person})
+
+    def forget_contact(self, company_id: int, contact_id: int, person: str) -> None:
+        """Erase a person and everything they wrote."""
+        with self.db.company(company_id) as t:
+            t.one(d.contacts, contact_id)
+            for c in t.rows(d.conversations, d.conversations.c.contact_id == contact_id):
+                t.remove(d.messages, d.messages.c.conversation_id == c["id"])
+                t.unschedule("answer", c["id"])
+                t.unschedule("followup", c["id"])
+            for m in t.rows(d.outbox, d.outbox.c.contact_id == contact_id):
+                t.unschedule("mail", m["id"])
+            for table in (d.bookings, d.outbox, d.conversations):
+                t.remove(table, table.c.contact_id == contact_id)
+            t.remove(d.contacts, d.contacts.c.id == contact_id)
+            t.note(person, "forget_contact")
