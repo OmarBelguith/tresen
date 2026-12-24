@@ -1,0 +1,91 @@
+# Tresen
+
+An open-source AI front desk for companies that live from appointments. It answers people who write on your website, books them into your calendar, and passes the conversation to your team when it is not sure. *Tresen* is German for the counter at the front.
+
+![The inbox](docs/inbox.png)
+
+## What it does
+
+- **Answers** website chats and contact forms, in the visitor's language, from the facts you entered and nothing else.
+- **Books, moves and cancels** appointments in its own calendar, within your opening hours, holidays and notice time.
+- **Hands over** to a person for complaints, special requests and anything your facts do not cover.
+- **Starts in draft mode.** Your team approves each answer and booking until you switch it to live.
+- **Keeps contacts** with a simple pipeline, notes and one optional follow-up email.
+- **Serves many companies** from one installation, for example as a hosted service.
+
+## Why you can let it answer
+
+The model proposes one move at a time, and ordinary code checks it before anything happens:
+
+| The model tries to | What stops it |
+|---|---|
+| name a price or number you never stated | every number is compared with your facts, the calendar and the conversation |
+| call a time free without looking | it must read the calendar in the same turn |
+| book a time that is taken or closed | the calendar is checked again, under a lock, when the booking is written |
+| make up a visitor's email or name | the value must appear in what the visitor wrote |
+| say "you're booked" without a booking | confirmations are written by code, after the booking |
+| touch someone else's appointment | a conversation can only reach its own booking |
+
+After three objections a person gets the conversation. What the checks stopped is shown next to the answer.
+
+These checks catch wrong numbers, times, links and bookings. They cannot catch every wrong sentence: a false statement without a number in it can still get through if the model cites a source that does not support it.
+
+## How well it works
+
+40 simulated customers talk to an example workshop. Another model plays the customer, and code judges the result by looking at the calendar and the transcript. Run on 24 December 2026:
+
+| Agent | Checks | Right | Cost per conversation |
+|---|---|---|---|
+| Claude Haiku 5.5 | on | 40 of 40 | $0.0010 |
+| Claude Haiku 5.5 | off | 39 of 40 | $0.0010 |
+| Mistral 5 Flash | on | 40 of 40 | $0.0007 |
+| Mistral 5 Flash | off | 40 of 40 | $0.0007 |
+
+Read this with care:
+
+- **These 40 customers are too easy to tell the four apart.** The one miss is a false alarm of the judge, which took opening hours for a free appointment. This run does not show that the checks help.
+- In the round before, the models without checks called a time free three times without looking at the calendar. In the same round, with checks on, Mistral missed three: one cut-off answer, one check that was too strict, and one e-scooter booked as an e-bike because the customer did not say so.
+- The agent, checks and judge were improved between rounds on these same customers, so expect lower numbers on new ones.
+- The customers are made up, by the author of the agent. No real company has used it yet.
+- Each row is one run. Two conversations in the last row were repeated because the provider refused them for speed.
+
+`python -m evals.run` repeats it. Transcripts are in [evals/results](evals/results).
+
+## Run it
+
+You need Docker and a key for a model. The default is Claude Haiku 5.5 through OpenRouter; any server with an OpenAI-style chat API works.
+
+```sh
+scripts/setup.sh          # writes .env with fresh passwords
+$EDITOR .env              # add TRESEN_MODEL_KEY
+docker compose up -d --build
+```
+
+Open http://localhost:8000 and create your company. Put a reverse proxy with HTTPS in front before you use it on a real website, and set `TRESEN_URL` to the public address.
+
+The chat on your website is one line, shown on the *Front desk* page:
+
+```html
+<script src="https://desk.example.com/widget.js" data-company="your-company" async></script>
+```
+
+An existing contact form can post to `/api/public/your-company/leads` with `name`, `email`, `phone` and `message`.
+
+For development: `pip install -e ".[dev,postgres]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file.
+
+## Hosting it for others
+
+Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies are separated twice: in code, and by row-level security in Postgres, so a query with a forgotten filter returns nothing. The server refuses to start with a Postgres role that could skip this. Each company has its own monthly AI budget.
+
+## Not there yet
+
+- Phone calls, WhatsApp and SMS
+- Reading replies that arrive by email; visitors continue through a link
+- Google and Outlook calendars
+- Billing, single sign-on and password reset
+- Database migrations between versions
+- Rate limits shared between several server processes
+
+What visitors write is sent to the model provider you choose. Contacts can be erased with everything they wrote.
+
+MIT licence.

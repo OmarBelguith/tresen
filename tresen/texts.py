@@ -1,0 +1,51 @@
+"""Messages where a mistake would hurt are written here, not by the model: confirmations, cancellations and handovers."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+_DAYS = {"en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+         "de": ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+         "fr": ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]}
+_MONTHS = {"en": "January February March April May June July August September October November December".split(),
+           "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split(),
+           "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()}
+_TEXTS = {
+    "booked": {
+        "en": "You're booked: {service} on {when}. If you need to change it, just write here.",
+        "de": "Ihr Termin steht: {service} am {when}. Wenn Sie etwas ändern möchten, schreiben Sie einfach hier.",
+        "fr": "C'est réservé : {service} le {when}. Pour changer quelque chose, écrivez simplement ici."},
+    "moved": {
+        "en": "Done, I moved your appointment: {service} is now on {when}.",
+        "de": "Erledigt, Ihr Termin ist verschoben: {service} ist jetzt am {when}.",
+        "fr": "C'est fait, votre rendez-vous est déplacé : {service} est maintenant le {when}."},
+    "cancelled": {
+        "en": "Your appointment is cancelled: {service} on {when}.",
+        "de": "Ihr Termin ist abgesagt: {service} am {when}.",
+        "fr": "Votre rendez-vous est annulé : {service} le {when}."},
+    "handover": {
+        "en": "I'd rather have a colleague answer that. I've passed your message on, and they will get back to you.",
+        "de": "Das beantwortet am besten eine Kollegin oder ein Kollege. Ich habe Ihre Nachricht weitergegeben, jemand meldet sich bei Ihnen.",
+        "fr": "Je préfère qu'un collègue vous réponde. J'ai transmis votre message, quelqu'un reviendra vers vous."},
+    "leave_contact": {
+        "en": " Please leave an email address or phone number here so they can reach you.",
+        "de": " Hinterlassen Sie hier bitte eine E-Mail-Adresse oder Telefonnummer, damit wir Sie erreichen.",
+        "fr": " Laissez ici une adresse e-mail ou un numéro de téléphone pour que nous puissions vous joindre."},
+    "followup": {
+        "en": "Hello {name},\n\nyou wrote to {company} recently. Is there anything we can still help with? You can continue here:\n{link}\n\n"
+              "This is the only reminder we send.",
+        "de": "Guten Tag {name},\n\nSie haben {company} vor Kurzem geschrieben. Können wir noch etwas für Sie tun? Hier geht es weiter:\n{link}\n\n"
+              "Das ist die einzige Erinnerung, die wir schicken.",
+        "fr": "Bonjour {name},\n\nvous avez écrit récemment à {company}. Pouvons-nous encore vous aider ? Vous pouvez continuer ici :\n{link}\n\n"
+              "C'est le seul rappel que nous envoyons."},
+}
+
+
+def when(at: datetime, language: str) -> str:
+    lang = language if language in _DAYS else "en"
+    return f"{_DAYS[lang][at.weekday()]}{',' if lang == 'de' else ''} {at.day}{'.' if lang == 'de' else ''} {_MONTHS[lang][at.month - 1]}, {at:%H:%M}"
+
+
+def text(kind: str, language: str, **values) -> str:
+    versions = _TEXTS[kind]
+    return versions.get(language, versions["en"]).format(**values).replace(" ,", ",")

@@ -1,0 +1,487 @@
+"""The web app, its API and the chat widget."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import secrets
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo, available_timezones
+
+import sqlalchemy as sa
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth
+from . import db as d
+from .agent import EMAIL
+from .calendar import BadHours, check_closed, check_hours, free_slots
+from .db import Database, NotFound, iso, now, parse
+from .desk import STAGES, Desk, Refused
+from .worker import Mailer, Worker
+
+WEB = Path(__file__).parent / "web"
+COOKIE = "tresen"
+DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+WEEK = {day: [["09:00", "17:00"]] for day in ("mon", "tue", "wed", "thu", "fri")}
+
+
+class SignIn(BaseModel):
+    email: str
+    password: str
+
+
+class SignUp(SignIn):
+    name: str = Field(min_length=1, max_length=120)
+    company: str = Field(min_length=1, max_length=120)
+    timezone: str = "Europe/Berlin"
+
+
+class Words(BaseModel):
+    text: str | None = None
+
+
+class Status(BaseModel):
+    status: str
+
+
+class ContactChange(BaseModel):
+    name: str | None = Field(None, max_length=120)
+    email: str | None = Field(None, max_length=200)
+    phone: str | None = Field(None, max_length=60)
+    stage: str | None = None
+    notes: str | None = Field(None, max_length=5000)
+
+
+class NewBooking(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field("", max_length=60)
+    service_id: int
+    start: datetime  # local time at the company
+
+
+class Service(BaseModel):
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=120)
+    minutes: int = Field(ge=5, le=600)
+    price: str = Field("", max_length=120)
+    details: str = Field("", max_length=1000)
+
+
+class Fact(BaseModel):
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Settings(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    about: str = Field("", max_length=1000)
+    timezone: str
+    hours: dict[str, list[list[str]]]
+    closed: list[str] = Field([], max_length=400)
+    parallel: int = Field(ge=1, le=50)
+    notice_hours: int = Field(ge=0, le=720)
+    mode: str = Field(pattern="^(draft|live)$")
+    followup_hours: int = Field(ge=0, le=720)
+    cap_usd: float = Field(ge=0, le=10_000)
+    services: list[Service] = Field(max_length=60)
+    facts: list[Fact] = Field(max_length=100)
+
+
+class Teammate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str
+
+
+class Message(BaseModel):
+    text: str
+
+
+class Lead(BaseModel):
+    name: str = Field("", max_length=120)
+    email: str = Field(max_length=200)
+    phone: str = Field("", max_length=60)
+    message: str
+
+
+def create_company(db: Database, name: str, owner_id: int, **values) -> int:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))).strip("-")[:40] or "company"
+    with db.shared() as c:
+        if c.scalar(sa.select(d.companies.c.id).where(d.companies.c.slug == slug)):
+            slug += "-" + secrets.token_hex(3)
+        company_id = c.execute(d.companies.insert().values(slug=slug, name=name, created_at=iso(now()), **{"hours": WEEK, **values})).inserted_primary_key[0]
+        c.execute(d.members.insert().values(company_id=company_id, user_id=owner_id, role="owner"))
+        return company_id
+
+
+def create_user(db: Database, name: str, email: str, password: str) -> int:
+    email = email.strip().lower()
+    if not EMAIL.fullmatch(email):
+        raise Refused("That is not an email address.")
+    if len(password) < auth.MIN_PASSWORD:
+        raise Refused(f"Use at least {auth.MIN_PASSWORD} characters for the password.")
+    with db.shared() as c:
+        if c.scalar(sa.select(d.users.c.id).where(d.users.c.email == email)):
+            raise Refused("There is already an account with this email address.")
+        return c.execute(d.users.insert().values(name=name, email=email, password=auth.hash_password(password))).inserted_primary_key[0]
+
+
+def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None) -> FastAPI:
+    env = os.environ
+    db = db or Database(env.get("TRESEN_DB", "sqlite:///tresen.db"))
+    base_url = env.get("TRESEN_URL", "http://localhost:8000")
+    secret = env.get("TRESEN_SECRET", "")
+    if not secret:
+        logging.getLogger(__name__).warning("TRESEN_SECRET is not set: open chats lose their history when the server restarts.")
+        secret = secrets.token_hex(32)
+    desk = desk or Desk(db, env.get("TRESEN_MODEL", DEFAULT_MODEL), secret, base_url)
+    signups = signups or env.get("TRESEN_SIGNUPS", "first")  # "first": only until the first account exists; "open": a hosted service
+    worker = Worker(db, desk, Mailer(env.get("TRESEN_SMTP_URL"), env.get("TRESEN_MAIL_FROM", "front desk <noreply@localhost>")))
+    sign_ins, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if work:
+            worker.start()
+        yield
+        if work:
+            worker.stop()
+
+    app = FastAPI(title="Tresen", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app.state.db, app.state.desk, app.state.worker = db, desk, worker
+
+    @app.exception_handler(Refused)
+    async def refused(_: Request, exc: Refused):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(BadHours)
+    async def bad_hours(_: Request, exc: BadHours):
+        return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(NotFound)
+    async def not_found(_: Request, exc: NotFound):
+        return JSONResponse({"detail": "Not found."}, 404)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        private = path.startswith("/api/") and not path.startswith("/api/public/")
+        if private and request.method not in ("GET", "HEAD") and request.headers.get("x-tresen") != "1":
+            return JSONResponse({"detail": "Missing X-Tresen header."}, 403)  # another website cannot send it
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        framing = "*" if path.startswith("/chat/") else "'none'"
+        if not path.startswith("/api/docs"):
+            response.headers["Content-Security-Policy"] = f"default-src 'self'; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
+        if path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        if path.startswith("/api/public/") and path.endswith("/leads"):
+            response.headers["Access-Control-Allow-Origin"] = "*"
+            response.headers["Access-Control-Allow-Headers"] = "content-type"
+        return response
+
+    # ---------- who is asking ----------
+
+    def user(request: Request) -> dict:
+        found = auth.user_of(db, request.cookies.get(COOKIE, ""))
+        if found is None:
+            raise HTTPException(401, "Please sign in.")
+        return found
+
+    def member(company_id: int, who: dict = Depends(user)) -> dict:
+        role = auth.role_in(db, who["id"], company_id)
+        if role is None:
+            raise HTTPException(404, "Not found.")
+        return {**who, "role": role}
+
+    def owner(who: dict = Depends(member)) -> dict:
+        if who["role"] != "owner":
+            raise HTTPException(403, "Only an owner can change this.")
+        return who
+
+    def address(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    def remember(response: Response, token: str) -> None:
+        response.set_cookie(COOKIE, token, max_age=int(auth.SESSION.total_seconds()), httponly=True, samesite="lax",
+                            secure=desk.base_url.startswith("https://"))
+
+    def may_sign_up() -> bool:
+        with db.shared() as c:
+            return signups == "open" or c.scalar(sa.select(sa.func.count()).select_from(d.users)) == 0
+
+    @app.get("/api/start")
+    def start():
+        return {"signup": may_sign_up()}
+
+    @app.post("/api/signup")
+    def signup(body: SignUp, request: Request, response: Response):
+        if not sign_ins.allows(address(request)):
+            raise HTTPException(429, "Too many tries. Please wait five minutes.")
+        if not may_sign_up():
+            raise HTTPException(403, "Ask the owner of this front desk for an account.")
+        if body.timezone not in available_timezones():
+            raise Refused("Unknown time zone.")
+        user_id = create_user(db, body.name, body.email, body.password)
+        create_company(db, body.company, user_id, timezone=body.timezone)
+        remember(response, auth.open_session(db, user_id))
+        return {"ok": True}
+
+    @app.post("/api/signin")
+    def signin(body: SignIn, request: Request, response: Response):
+        if not (sign_ins.allows(address(request)) and sign_ins.allows(body.email.strip().lower())):
+            raise HTTPException(429, "Too many tries. Please wait five minutes.")
+        token = auth.sign_in(db, body.email, body.password)
+        if token is None:
+            raise HTTPException(401, "Email or password is wrong.")
+        remember(response, token)
+        return {"ok": True}
+
+    @app.post("/api/signout")
+    def signout(request: Request, response: Response):
+        auth.close_session(db, request.cookies.get(COOKIE, ""))
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(who: dict = Depends(user)):
+        with db.shared() as c:
+            rows = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.slug, d.companies.c.mode, d.companies.c.timezone, d.members.c.role)
+                             .join(d.members, d.members.c.company_id == d.companies.c.id).where(d.members.c.user_id == who["id"])
+                             .order_by(d.companies.c.name)).mappings()
+            return {**who, "companies": [dict(r) for r in rows]}
+
+    # ---------- inbox ----------
+
+    @app.get("/api/c/{company_id}/inbox")
+    def inbox(company_id: int, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            conversations = t.rows(d.conversations, order=[d.conversations.c.updated_at.desc()], limit=200)
+            numbers = [c["id"] for c in conversations]
+            newest = sa.select(sa.func.max(d.messages.c.id)).where(d.messages.c.company_id == company_id, d.messages.c.conversation_id.in_(numbers)).group_by(d.messages.c.conversation_id)
+            last = {m["conversation_id"]: m for m in t.rows(d.messages, d.messages.c.id.in_(newest))}
+            people = {p["id"]: p for p in t.rows(d.contacts, d.contacts.c.id.in_([c["contact_id"] for c in conversations]))}
+            return [{**c, "contact": people[c["contact_id"]], "last": last.get(c["id"])} for c in conversations]
+
+    @app.get("/api/c/{company_id}/conversations/{number}")
+    def conversation(company_id: int, number: int, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            c = t.one(d.conversations, number)
+            return {**c, "contact": t.one(d.contacts, c["contact_id"]), "messages": t.rows(d.messages, d.messages.c.conversation_id == number),
+                    "bookings": t.rows(d.bookings, d.bookings.c.contact_id == c["contact_id"], order=[d.bookings.c.start]),
+                    "facts": {f"F{f['id']}": f["title"] for f in t.rows(d.facts)} | {f"S{s['id']}": s["name"] for s in t.rows(d.services)}}
+
+    @app.post("/api/c/{company_id}/conversations/{number}/approve")
+    def approve(company_id: int, number: int, body: Words, who: dict = Depends(member)):
+        desk.approve(company_id, number, who["name"], body.text)
+        return {"ok": True}
+
+    @app.post("/api/c/{company_id}/conversations/{number}/messages")
+    def write(company_id: int, number: int, body: Message, who: dict = Depends(member)):
+        desk.person_writes(company_id, number, who["name"], body.text)
+        return {"ok": True}
+
+    @app.post("/api/c/{company_id}/conversations/{number}/status")
+    def set_status(company_id: int, number: int, body: Status, who: dict = Depends(member)):
+        if body.status not in ("agent", "person", "closed"):
+            raise HTTPException(422, "Unknown status.")
+        desk.set_status(company_id, number, body.status, who["name"])
+        return {"ok": True}
+
+    # ---------- contacts and calendar ----------
+
+    @app.get("/api/c/{company_id}/contacts")
+    def contacts(company_id: int, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            latest = {c["contact_id"]: c["id"] for c in t.rows(d.conversations)}
+            return [{**p, "conversation": latest.get(p["id"])} for p in t.rows(d.contacts, order=[d.contacts.c.id.desc()], limit=1000)]
+
+    @app.patch("/api/c/{company_id}/contacts/{number}")
+    def change_contact(company_id: int, number: int, body: ContactChange, _: dict = Depends(member)):
+        values = body.model_dump(exclude_none=True)
+        if values.get("stage", "new") not in STAGES:
+            raise HTTPException(422, "Unknown stage.")
+        with db.company(company_id) as t:
+            if values:
+                t.change(d.contacts, number, **values)
+            return t.one(d.contacts, number)
+
+    @app.delete("/api/c/{company_id}/contacts/{number}")
+    def forget(company_id: int, number: int, who: dict = Depends(owner)):
+        desk.forget_contact(company_id, number, who["name"])
+        return {"ok": True}
+
+    @app.get("/api/c/{company_id}/calendar")
+    def calendar(company_id: int, start: date, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            company = t.profile()
+            zone = ZoneInfo(company["timezone"])
+            first = datetime.combine(start, datetime.min.time(), zone)
+            rows = t.rows(d.bookings, d.bookings.c.status == "booked", d.bookings.c.start >= iso(first), d.bookings.c.start < iso(first + timedelta(days=7)),
+                          order=[d.bookings.c.start])
+            people = {p["id"]: p for p in t.rows(d.contacts, d.contacts.c.id.in_([b["contact_id"] for b in rows]))}
+            return {"hours": company["hours"], "closed": company["closed"], "services": t.rows(d.services),
+                    "bookings": [{**b, "contact": people[b["contact_id"]], "start": parse(b["start"]).astimezone(zone).isoformat(),
+                                  "end": parse(b["end"]).astimezone(zone).isoformat()} for b in rows]}
+
+    @app.get("/api/c/{company_id}/free")
+    def free(company_id: int, service_id: int, day: date, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            service = t.one(d.services, service_id)
+            return [f"{at:%H:%M}" for at in free_slots(t.profile(), service["minutes"], desk._busy(t), day, day, desk.clock())]
+
+    @app.post("/api/c/{company_id}/bookings")
+    def book(company_id: int, body: NewBooking, who: dict = Depends(member)):
+        with db.company(company_id) as t:
+            service = t.one(d.services, body.service_id)
+            start = body.start.replace(tzinfo=ZoneInfo(t.profile()["timezone"]))
+            desk.check_free(t, service["minutes"], start)
+            contact = t.add(d.contacts, name=body.name, phone=body.phone, stage="booked", source="added by " + who["name"], created_at=iso(now()))
+            t.note(who["name"], "book", service=service["name"])
+            return {"id": t.add(d.bookings, contact_id=contact, service_id=service["id"], service=service["name"], start=iso(start),
+                                end=iso(start + timedelta(minutes=service["minutes"])), made_by=who["name"])}
+
+    @app.post("/api/c/{company_id}/bookings/{number}/cancel")
+    def cancel(company_id: int, number: int, who: dict = Depends(member)):
+        desk.cancel_booking(company_id, number, who["name"])
+        return {"ok": True}
+
+    # ---------- settings ----------
+
+    @app.get("/api/c/{company_id}/settings")
+    def settings(company_id: int, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            unsent = [m for m in t.rows(d.outbox) if m["status"] in ("no mail server", "failed")]
+            return {**t.profile(), "services": t.rows(d.services), "facts": t.rows(d.facts), "spent_usd": d.spent(t), "url": desk.base_url,
+                    "mail_ready": worker.mailer.url is not None, "unsent_mails": len(unsent)}
+
+    @app.put("/api/c/{company_id}/settings")
+    def save_settings(company_id: int, body: Settings, who: dict = Depends(owner)):
+        if body.timezone not in available_timezones():
+            raise Refused("Unknown time zone.")
+        check_hours(body.hours)
+        values = body.model_dump(exclude={"services", "facts"}) | {"closed": check_closed(body.closed)}
+        with db.company(company_id) as t:
+            t.lock()
+            before = t.profile()
+            for table, items in ((d.services, body.services), (d.facts, body.facts)):
+                kept = [i.id for i in items if i.id is not None]
+                t.remove(table, table.c.id.not_in(kept))
+                for item in items:
+                    row = item.model_dump(exclude={"id"})
+                    if item.id is None:
+                        t.add(table, **row)
+                    else:
+                        t.change(table, item.id, **row)
+            t.c.execute(d.companies.update().where(d.companies.c.id == company_id).values(**values))
+            t.note(who["name"], "settings", changed=[k for k in values if values[k] != before[k]])
+        return {"ok": True}
+
+    @app.get("/api/c/{company_id}/team")
+    def team(company_id: int, _: dict = Depends(member)):
+        with db.shared() as c:
+            return [dict(r) for r in c.execute(sa.select(d.users.c.id, d.users.c.name, d.users.c.email, d.members.c.role)
+                                               .join(d.members, d.members.c.user_id == d.users.c.id)
+                                               .where(d.members.c.company_id == company_id).order_by(d.users.c.name)).mappings()]
+
+    @app.post("/api/c/{company_id}/team")
+    def add_teammate(company_id: int, body: Teammate, _: dict = Depends(owner)):
+        password = secrets.token_urlsafe(12)
+        user_id = create_user(db, body.name, body.email, password)
+        with db.shared() as c:
+            c.execute(d.members.insert().values(company_id=company_id, user_id=user_id, role="staff"))
+        return {"password": password}
+
+    @app.get("/api/c/{company_id}/log")
+    def activity(company_id: int, _: dict = Depends(member)):
+        with db.company(company_id) as t:
+            return t.rows(d.log, order=[d.log.c.id.desc()], limit=200)
+
+    # ---------- visitors ----------
+
+    def company_by(slug: str) -> dict:
+        with db.shared() as c:
+            row = c.execute(sa.select(d.companies.c.id, d.companies.c.name).where(d.companies.c.slug == slug)).mappings().first()
+        if row is None:
+            raise HTTPException(404, "Not found.")
+        return dict(row)
+
+    def limited(limit: auth.RateLimit, key: str) -> None:
+        if not limit.allows(key):
+            raise HTTPException(429, "That was a bit fast. Please wait a moment.")
+
+    def visitor(slug: str, request: Request) -> tuple[int, int]:
+        company_id = company_by(slug)["id"]
+        return company_id, desk.conversation_of(company_id, request.headers.get("authorization", "").removeprefix("Bearer "))
+
+    @app.get("/api/public/{slug}")
+    def hello(slug: str):
+        return {"name": company_by(slug)["name"]}
+
+    @app.post("/api/public/{slug}/chats")
+    def new_chat(slug: str, body: Message, request: Request):
+        company_id = company_by(slug)["id"]
+        limited(new_chats, address(request))
+        return {"token": desk.token(company_id, desk.start(company_id, body.text))}
+
+    @app.options("/api/public/{slug}/leads")
+    def leads_preflight(slug: str):
+        return Response(status_code=204)
+
+    @app.post("/api/public/{slug}/leads")
+    def new_lead(slug: str, body: Lead, request: Request):
+        """For a contact form on the company's website. The answer goes out by email."""
+        company_id = company_by(slug)["id"]
+        limited(new_chats, address(request))
+        if not EMAIL.fullmatch(body.email.strip()):
+            raise HTTPException(422, "Please enter an email address.")
+        desk.start(company_id, body.message, "form", body.name, body.email, body.phone)
+        return {"ok": True}
+
+    @app.get("/api/public/{slug}/chat")
+    def read_chat(slug: str, request: Request):
+        company_id, number = visitor(slug, request)
+        with db.company(company_id) as t:
+            c = t.one(d.conversations, number)
+            rows = t.rows(d.messages, d.messages.c.conversation_id == number, d.messages.c.author != "draft")
+            typing = c["status"] == "agent" and t.profile()["mode"] == "live" and bool(rows) and rows[-1]["author"] == "visitor"
+            return {"typing": typing, "with_team": not typing and rows[-1]["author"] == "visitor",
+                    "messages": [{"id": m["id"], "author": m["author"], "text": m["text"], "name": m["detail"].get("name", "")} for m in rows]}
+
+    @app.post("/api/public/{slug}/chat")
+    def write_chat(slug: str, body: Message, request: Request):
+        company_id, number = visitor(slug, request)
+        limited(chat_messages, f"{company_id}:{number}")
+        desk.visitor_writes(company_id, number, body.text)
+        return {"ok": True}
+
+    # ---------- pages ----------
+
+    @app.get("/healthz")
+    def health():
+        with db.shared() as c:
+            c.execute(sa.text("SELECT 1"))
+        return {"ok": True, "time": datetime.now(UTC).isoformat()}
+
+    @app.get("/chat/{slug}")
+    def chat_page(slug: str):
+        company_by(slug)
+        return FileResponse(WEB / "chat.html")
+
+    @app.get("/widget.js")
+    def widget():
+        return FileResponse(WEB / "widget.js", media_type="text/javascript")
+
+    @app.get("/")
+    def home():
+        return FileResponse(WEB / "index.html")
+
+    app.mount("/web", StaticFiles(directory=WEB))
+    return app
