@@ -8,6 +8,8 @@ instead of another company's customers.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -166,6 +168,8 @@ class Database:
         options: dict[str, Any] = {}
         if url in ("sqlite://", "sqlite:///:memory:"):
             options = {"poolclass": sa.pool.StaticPool, "connect_args": {"check_same_thread": False}}
+        elif url.startswith("postgresql"):
+            options = {"pool_pre_ping": True, "connect_args": {"prepare_threshold": None}}  # connection poolers do not keep prepared statements
         self.engine = sa.create_engine(url, **options)
         self.postgres = self.engine.dialect.name == "postgresql"
         if not self.postgres:
@@ -189,10 +193,12 @@ class Database:
     def _separate_companies(self, c: sa.Connection) -> None:
         if c.scalar(sa.text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user")):
             raise UnsafeDatabaseRole("Connect as a Postgres role that is neither superuser nor BYPASSRLS. See scripts/postgres-init.sh.")
+        done = set(c.scalars(sa.text("SELECT tablename FROM pg_policies WHERE policyname = 'own_company' AND schemaname = current_schema()")))
         for table in PRIVATE:
+            if table.name in done:
+                continue
             c.execute(sa.text(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY"))
             c.execute(sa.text(f"ALTER TABLE {table.name} FORCE ROW LEVEL SECURITY"))  # the owner too, which is us
-            c.execute(sa.text(f"DROP POLICY IF EXISTS own_company ON {table.name}"))
             c.execute(sa.text(f"CREATE POLICY own_company ON {table.name} "
                               "USING (company_id = NULLIF(current_setting('tresen.company', true), '')::int)"))
 
@@ -223,10 +229,10 @@ class Database:
 
     # ---------- jobs ----------
 
-    def claim(self, lease: timedelta = timedelta(minutes=5)) -> dict | None:
-        """Take the next due job. If this process dies, the job is due again after the lease."""
+    def claim(self, *which, lease: timedelta = timedelta(minutes=5)) -> dict | None:
+        """Take the next due job, or the next one of `which`. If this process dies, the job is due again after the lease."""
         with self.shared() as c:
-            job = c.execute(sa.select(jobs).where(jobs.c.due_at <= iso(now())).order_by(jobs.c.due_at).limit(1)
+            job = c.execute(sa.select(jobs).where(jobs.c.due_at <= iso(now()), *which).order_by(jobs.c.due_at).limit(1)
                             .with_for_update(skip_locked=True)).mappings().first()
             if job is None:
                 return None
@@ -242,6 +248,27 @@ class Database:
                 c.execute(jobs.delete().where(*mine))
             else:
                 c.execute(jobs.update().where(*mine).values(due_at=iso(now() + retry_in)))
+
+
+def with_own_role(admin_url: str, secret: str) -> str:
+    """Hosted databases hand out an owner role that skips row-level security. This makes a role that cannot, and returns its address."""
+    admin = sa.make_url(admin_url).set(drivername="postgresql+psycopg")
+    password = hmac.new(secret.encode(), b"database role", hashlib.sha256).hexdigest()
+    mine = admin.set(username="tresen_app", password=password)
+    try:
+        engine = sa.create_engine(mine, poolclass=sa.pool.NullPool)
+        with engine.connect():
+            return mine.render_as_string(hide_password=False)
+    except sa.exc.OperationalError:
+        pass  # first start, or the secret has changed
+    with sa.create_engine(admin, poolclass=sa.pool.NullPool).begin() as c:
+        c.execute(sa.text("SELECT pg_advisory_xact_lock(0)"))
+        verb = "ALTER" if c.scalar(sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'tresen_app'")) else "CREATE"
+        c.execute(sa.text(f"{verb} ROLE tresen_app LOGIN PASSWORD '{password}'"))  # hex only
+        c.execute(sa.text("CREATE SCHEMA IF NOT EXISTS tresen"))
+        c.execute(sa.text("GRANT ALL ON SCHEMA tresen TO tresen_app"))
+        c.execute(sa.text("ALTER ROLE tresen_app SET search_path = tresen"))
+    return mine.render_as_string(hide_password=False)
 
 
 class CompanyBudget:

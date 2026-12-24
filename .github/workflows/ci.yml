@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -e ".[dev,postgres]"
+      - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: psql -h localhost -U postgres -c "CREATE ROLE tresen LOGIN PASSWORD 'test'" -c "CREATE DATABASE tresen OWNER tresen"
         env:

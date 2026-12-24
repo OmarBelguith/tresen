@@ -3,7 +3,7 @@ WORKDIR /srv
 COPY pyproject.toml README.md LICENSE ./
 COPY tresen tresen
 COPY scripts scripts
-RUN pip install --no-cache-dir ".[postgres]" && useradd --system tresen
+RUN pip install --no-cache-dir . && useradd --system tresen
 USER tresen
 EXPOSE 8000
 HEALTHCHECK CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]

@@ -71,7 +71,7 @@ The chat on your website is one line, shown on the *Front desk* page:
 
 An existing contact form can post to `/api/public/your-company/leads` with `name`, `email`, `phone` and `message`.
 
-For development: `pip install -e ".[dev,postgres]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file.
+For development: `pip install -e ".[dev]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file.
 
 ## Hosting it for others
 
@@ -80,6 +80,8 @@ Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies
 ### A public demo
 
 `TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
+
+To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET` and `TRESEN_DEMOS_PER_DAY`. [vercel_app.py](vercel_app.py) does the rest and uses Vercel's AI Gateway. Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
 
 ## Not there yet
 

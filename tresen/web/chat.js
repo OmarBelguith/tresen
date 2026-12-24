@@ -1,6 +1,6 @@
 const slug = location.pathname.split("/")[2], key = `tresen:${slug}`, $ = (id) => document.getElementById(id);
 if (location.hash.length > 10) { localStorage.setItem(key, location.hash.slice(1)); history.replaceState(null, "", location.pathname); }
-let token = localStorage.getItem(key), shown = "", wait = 1500;
+let token = localStorage.getItem(key), shown = "", wait = 1500, answering = null;
 
 async function call(path, body) {
   const headers = { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) };
@@ -29,7 +29,11 @@ function show(chat) {
 
 async function refresh() {
   if (!token) return;
-  try { show(await call("/chat")); } catch (e) { if (e.status === 409 || e.status === 404) { localStorage.removeItem(key); token = null; shown = ""; $("messages").replaceChildren(); } }
+  try {
+    const chat = await call("/chat");
+    show(chat);
+    if (chat.due && !answering) answering = call("/chat/answer", {}).catch(() => {}).finally(() => { answering = null; refresh(); });
+  } catch (e) { if (e.status === 409 || e.status === 404) { localStorage.removeItem(key); token = null; shown = ""; $("messages").replaceChildren(); } }
 }
 (async function poll() { if (!document.hidden) await refresh(); setTimeout(poll, wait = Math.min(wait * 1.05, 8000)); })();
 

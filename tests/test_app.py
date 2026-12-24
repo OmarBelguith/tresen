@@ -1,9 +1,12 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import rows
 from tresen import db as d
 from tresen.app import create_app, create_company, create_user
+from tresen.db import Database, with_own_role
 from tresen.worker import Mailer, Worker
 
 PASSWORD = "a long password"
@@ -207,3 +210,25 @@ def test_demos_never_send_mail(db, desk, shop):
 
 def test_no_demo_unless_turned_on(client):
     assert client.post("/api/demo").status_code == 404
+
+
+def test_without_a_worker_the_visitors_request_does_the_work(db, desk, shop, script):
+    with TestClient(create_app(db, desk, work=False, inline=True), headers={"x-tresen": "1"}) as c:
+        headers = {"authorization": "Bearer " + c.post("/api/public/radwerk-altona/chats", json={"text": "Hi"}).json()["token"]}
+        assert c.get("/api/public/radwerk-altona/chat", headers=headers).json()["due"]
+        script.plan({"reply": "Hello!"})
+        assert c.post("/api/public/radwerk-altona/chat/answer", headers=headers).json() == {"worked": True}
+        assert c.post("/api/public/radwerk-altona/chat/answer", headers=headers).json() == {"worked": False}
+        chat = c.get("/api/public/radwerk-altona/chat", headers=headers).json()
+        assert chat["messages"][-1]["text"] == "Hello!" and not chat["due"]
+
+
+def test_an_owner_role_is_swapped_for_one_that_cannot_look_across(db):
+    admin = os.environ.get("TRESEN_TEST_ADMIN_DB")
+    if not admin:
+        pytest.skip("needs a Postgres superuser")
+    for secret in ("one", "one", "two"):  # first start, second start, changed secret
+        own = Database(with_own_role(admin, secret))
+        with own.shared() as c:
+            assert c.exec_driver_sql("SELECT current_user, current_schema()").one() == ("tresen_app", "tresen")
+        own.engine.dispose()

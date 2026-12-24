@@ -133,7 +133,8 @@ def create_user(db: Database, name: str, email: str, password: str) -> int:
         return c.execute(d.users.insert().values(name=name, email=email, password=auth.hash_password(password))).inserted_primary_key[0]
 
 
-def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None, demos: int | None = None) -> FastAPI:
+def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None, demos: int | None = None, inline: bool = False) -> FastAPI:
+    """`inline` answers within the visitor's request, for hosts that stop between requests. Follow-ups and email need the worker."""
     env = os.environ
     db = db or Database(env.get("TRESEN_DB", "sqlite:///tresen.db"))
     base_url = env.get("TRESEN_URL", "http://localhost:8000")
@@ -314,6 +315,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         if body.status not in ("agent", "person", "closed"):
             raise HTTPException(422, "Unknown status.")
         desk.set_status(company_id, number, body.status, who["name"])
+        if inline and body.status == "agent":
+            worker.answer_now(company_id, number)
         return {"ok": True}
 
     # ---------- contacts and calendar ----------
@@ -468,7 +471,9 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         limited(new_chats, address(request))
         if not EMAIL.fullmatch(body.email.strip()):
             raise HTTPException(422, "Please enter an email address.")
-        desk.start(company_id, body.message, "form", body.name, body.email, body.phone)
+        number = desk.start(company_id, body.message, "form", body.name, body.email, body.phone)
+        if inline:
+            worker.answer_now(company_id, number)
         return {"ok": True}
 
     @app.get("/api/public/{slug}/chat")
@@ -477,9 +482,16 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         with db.company(company_id) as t:
             c = t.one(d.conversations, number)
             rows = t.rows(d.messages, d.messages.c.conversation_id == number, d.messages.c.author != "draft")
+            waits = inline and c["status"] == "agent" and bool(rows) and rows[-1]["author"] == "visitor"
+            due = waits and not t.rows(d.messages, d.messages.c.conversation_id == number, d.messages.c.author == "draft")
             typing = c["status"] == "agent" and t.profile()["mode"] == "live" and bool(rows) and rows[-1]["author"] == "visitor"
-            return {"typing": typing, "with_team": not typing and rows[-1]["author"] == "visitor",
+            return {"typing": typing, "due": due, "with_team": not typing and rows[-1]["author"] == "visitor",
                     "messages": [{"id": m["id"], "author": m["author"], "text": m["text"], "name": m["detail"].get("name", "")} for m in rows]}
+
+    @app.post("/api/public/{slug}/chat/answer")
+    def answer_chat(slug: str, request: Request):
+        company_id, number = visitor(slug, request)
+        return {"worked": inline and worker.answer_now(company_id, number)}
 
     @app.post("/api/public/{slug}/chat")
     def write_chat(slug: str, body: Message, request: Request):

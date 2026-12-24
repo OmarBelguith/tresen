@@ -62,8 +62,12 @@ class Worker:
             if not worked:
                 self.stopping.wait(0.5)
 
-    def run_once(self) -> bool:
-        job = self.db.claim()
+    def answer_now(self, company_id: int, conversation_id: int) -> bool:
+        """For hosts without background work: the visitor's own request does the job."""
+        return self.run_once(d.jobs.c.company_id == company_id, d.jobs.c.kind == "answer", d.jobs.c.ref == conversation_id)
+
+    def run_once(self, *which) -> bool:
+        job = self.db.claim(*which)
         if job is None:
             return False
         try:
