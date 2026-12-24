@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import rows
 from tresen import db as d
 from tresen.app import create_app, create_company, create_user
+from tresen.worker import Mailer, Worker
 
 PASSWORD = "a long password"
 
@@ -20,7 +21,7 @@ def rival(db):
 
 def test_first_start_creates_the_owner_then_closes_the_door(client):
     form = {"email": "a@b.example", "password": PASSWORD, "name": "A", "company": "Bäckerei Süß"}
-    assert client.get("/api/start").json() == {"signup": True}
+    assert client.get("/api/start").json() == {"signup": True, "demo": False}
     assert client.post("/api/signup", json=form).status_code == 200
     assert client.get("/api/me").json()["companies"][0]["slug"] == "baeckerei-suess"
     assert client.post("/api/signup", json={**form, "email": "c@d.example"}).status_code == 403
@@ -163,3 +164,46 @@ def test_pages_load_and_only_the_chat_can_be_embedded(client, shop):
     assert client.get("/chat/nobody").status_code == 404
     for path in ("/web/app.js", "/web/app.css", "/web/chat.js", "/widget.js", "/healthz"):
         assert client.get(path).status_code == 200
+
+
+def test_a_demo_is_private_limited_and_erased(db, desk, shop):
+    with TestClient(create_app(db, desk, work=False, demos=2), headers={"x-tresen": "1"}) as c:
+        assert c.post("/api/demo").status_code == 200
+        first = c.get("/api/me").json()["companies"]
+        assert len(first) == 1 and first[0]["id"] != shop
+        base = f"/api/c/{first[0]['id']}"
+        inbox = c.get(f"{base}/inbox").json()
+        assert sorted(x["status"] for x in inbox) == ["agent"] * 3 + ["waiting"] * 2
+        assert all(not m["detail"].get("stopped") for m in rows(db, first[0]["id"], d.messages))
+        assert len(rows(db, first[0]["id"], d.bookings)) == 8
+        s = c.get(f"{base}/settings").json()
+        c.put(f"{base}/settings", json={**s, "cap_usd": 1000})
+        assert c.get(f"{base}/settings").json()["cap_usd"] == 0.03
+        assert c.post(f"{base}/team", json={"name": "x", "email": "x@x.example"}).status_code == 409
+        assert c.post("/api/demo").status_code == 200
+        assert c.post("/api/demo").status_code == 429
+        with db.shared() as conn:
+            conn.execute(d.companies.update().where(d.companies.c.id == first[0]["id"]).values(demo_until="2000"))
+        db.erase_old_demos()
+        assert all(rows(db, first[0]["id"], t) == [] for t in d.PRIVATE)
+        assert len(rows(db, shop, d.services)) == 4
+
+
+def test_demos_never_send_mail(db, desk, shop):
+    sent = []
+
+    class Post(Mailer):
+        def send(self, *mail):
+            sent.append(mail)
+
+    with db.shared() as c:
+        c.execute(d.companies.update().values(demo_until="2099"))
+    with db.company(shop) as t:
+        contact = t.add(d.contacts, email="stranger@mail.example", created_at="x")
+        t.schedule("mail", t.add(d.outbox, contact_id=contact, to="stranger@mail.example", subject="x", text="x", at="x"), d.now())
+    Worker(db, desk, Post("smtp://mail", "x")).run_once()
+    assert sent == [] and rows(db, shop, d.outbox)[0]["status"] == "demo"
+
+
+def test_no_demo_unless_turned_on(client):
+    assert client.post("/api/demo").status_code == 404

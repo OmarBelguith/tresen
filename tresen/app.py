@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, demo
 from . import db as d
 from .agent import EMAIL
 from .calendar import BadHours, check_closed, check_hours, free_slots
@@ -27,6 +27,7 @@ from .worker import Mailer, Worker
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "tresen"
+DEMO_HOURS, DEMO_CAP_USD = 24, 0.03
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 WEEK = {day: [["09:00", "17:00"]] for day in ("mon", "tue", "wed", "thu", "fri")}
 
@@ -132,7 +133,7 @@ def create_user(db: Database, name: str, email: str, password: str) -> int:
         return c.execute(d.users.insert().values(name=name, email=email, password=auth.hash_password(password))).inserted_primary_key[0]
 
 
-def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None) -> FastAPI:
+def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None, demos: int | None = None) -> FastAPI:
     env = os.environ
     db = db or Database(env.get("TRESEN_DB", "sqlite:///tresen.db"))
     base_url = env.get("TRESEN_URL", "http://localhost:8000")
@@ -142,8 +143,9 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         secret = secrets.token_hex(32)
     desk = desk or Desk(db, env.get("TRESEN_MODEL", DEFAULT_MODEL), secret, base_url)
     signups = signups or env.get("TRESEN_SIGNUPS", "first")  # "first": only until the first account exists; "open": a hosted service
+    demos_per_day = int(env.get("TRESEN_DEMOS_PER_DAY", "0")) if demos is None else demos
     worker = Worker(db, desk, Mailer(env.get("TRESEN_SMTP_URL"), env.get("TRESEN_MAIL_FROM", "front desk <noreply@localhost>")))
-    sign_ins, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
+    sign_ins, new_demos, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(5, 3600), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -219,7 +221,26 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.get("/api/start")
     def start():
-        return {"signup": may_sign_up()}
+        return {"signup": may_sign_up() and not demos_per_day, "demo": demos_per_day > 0}
+
+    @app.post("/api/demo")
+    def try_it(request: Request, response: Response):
+        """A workshop of one's own for a day. The most a day can cost is the number of demos times the cap of each."""
+        if not demos_per_day:
+            raise HTTPException(404, "Not found.")
+        if not new_demos.allows(address(request)):
+            raise HTTPException(429, "You have opened a few demos already. Please come back in an hour.")
+        db.erase_old_demos()
+        with db.shared() as c:
+            recent = c.scalar(sa.select(sa.func.count()).select_from(d.companies).where(d.companies.c.demo_until > iso(now() + timedelta(hours=DEMO_HOURS - 24))))
+        if recent >= demos_per_day:
+            raise HTTPException(429, "Today's demos are used up. Please come back tomorrow.")
+        user_id = create_user(db, "Mara", f"demo-{secrets.token_hex(8)}@demo.example", secrets.token_urlsafe(16))
+        company_id = create_company(db, owner_id=user_id, **demo.COMPANY | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
+        demo.fill(db, company_id)
+        demo.fill_examples(db, company_id)
+        remember(response, auth.open_session(db, user_id))
+        return {"ok": True}
 
     @app.post("/api/signup")
     def signup(body: SignUp, request: Request, response: Response):
@@ -253,7 +274,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.get("/api/me")
     def me(who: dict = Depends(user)):
         with db.shared() as c:
-            rows = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.slug, d.companies.c.mode, d.companies.c.timezone, d.members.c.role)
+            rows = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.slug, d.companies.c.mode, d.companies.c.timezone, d.companies.c.demo_until, d.members.c.role)
                              .join(d.members, d.members.c.company_id == d.companies.c.id).where(d.members.c.user_id == who["id"])
                              .order_by(d.companies.c.name)).mappings()
             return {**who, "companies": [dict(r) for r in rows]}
@@ -371,6 +392,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         with db.company(company_id) as t:
             t.lock()
             before = t.profile()
+            if before["demo_until"]:
+                values["cap_usd"] = before["cap_usd"]
             for table, items in ((d.services, body.services), (d.facts, body.facts)):
                 kept = [i.id for i in items if i.id is not None]
                 t.remove(table, table.c.id.not_in(kept))
@@ -393,6 +416,9 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.post("/api/c/{company_id}/team")
     def add_teammate(company_id: int, body: Teammate, _: dict = Depends(owner)):
+        with db.company(company_id) as t:
+            if t.profile()["demo_until"]:
+                raise Refused("A demo has no teammates.")
         password = secrets.token_urlsafe(12)
         user_id = create_user(db, body.name, body.email, password)
         with db.shared() as c:

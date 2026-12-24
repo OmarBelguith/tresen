@@ -19,6 +19,7 @@ services:
       TRESEN_SECRET: ${TRESEN_SECRET:?run scripts/setup.sh first}
       TRESEN_URL: ${TRESEN_URL:-http://localhost:8000}
       TRESEN_SIGNUPS: ${TRESEN_SIGNUPS:-first}
+      TRESEN_DEMOS_PER_DAY: ${TRESEN_DEMOS_PER_DAY:-0}
       TRESEN_MODEL: ${TRESEN_MODEL:-anthropic/claude-haiku-5.5}
       TRESEN_MODEL_URL: ${TRESEN_MODEL_URL:-https://openrouter.ai/api/v1}
       TRESEN_MODEL_KEY: ${TRESEN_MODEL_KEY:-}

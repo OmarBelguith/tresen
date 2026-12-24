@@ -39,6 +39,7 @@ companies = sa.Table(
     "companies", meta, _id(), sa.Column("slug", Text, unique=True, nullable=False), sa.Column("name", Text, nullable=False),
     col("about", default=""), col("timezone", default="Europe/Berlin"), col("hours", Json, {}), col("closed", Json, []), col("parallel", Int, 1),
     col("notice_hours", Int, 2), col("mode", default="draft"), col("followup_hours", Int, 0), col("cap_usd", sa.Float, 5.0),
+    col("demo_until", default=""),  # a throwaway company of the public demo
     sa.Column("created_at", Text, nullable=False))
 users = sa.Table(
     "users", meta, _id(), sa.Column("email", Text, unique=True, nullable=False), sa.Column("name", Text, nullable=False),
@@ -207,6 +208,18 @@ class Database:
             if self.postgres:
                 c.execute(sa.text("SELECT set_config('tresen.company', :id, true)"), {"id": str(int(company_id))})
             yield Company(c, company_id)
+
+    def erase_old_demos(self) -> None:
+        with self.shared() as c:
+            old = c.scalars(sa.select(companies.c.id).where(companies.c.demo_until != "", companies.c.demo_until < iso(now()))).all()
+        for company_id in old:
+            with self.company(company_id) as t:
+                people = t.c.scalars(sa.select(members.c.user_id).where(members.c.company_id == company_id)).all()
+                for table in (messages, bookings, outbox, conversations, contacts, services, facts, spending, log, jobs, members):
+                    t.c.execute(table.delete().where(table.c.company_id == company_id))
+                t.c.execute(companies.delete().where(companies.c.id == company_id))
+                t.c.execute(sessions.delete().where(sessions.c.user_id.in_(people)))
+                t.c.execute(users.delete().where(users.c.id.in_(people)))
 
     # ---------- jobs ----------
 

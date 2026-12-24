@@ -77,6 +77,10 @@ For development: `pip install -e ".[dev,postgres]"`, `uvicorn --factory tresen.a
 
 Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies are separated twice: in code, and by row-level security in Postgres, so a query with a forgotten filter returns nothing. The server refuses to start with a Postgres role that could skip this. Each company has its own monthly AI budget.
 
+### A public demo
+
+`TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
+
 ## Not there yet
 
 - Phone calls, WhatsApp and SMS

@@ -83,10 +83,12 @@ class Worker:
 
     def _mail(self, company_id: int, mail_id: int) -> None:
         with self.db.company(company_id) as t:
-            mail = t.one(d.outbox, mail_id)
+            mail, demo = t.one(d.outbox, mail_id), t.profile()["demo_until"]
         if mail["status"] == "sent":
             return
-        if self.mailer.url is None:
+        if demo:
+            status = "demo"  # a public demo must not send mail to strangers
+        elif self.mailer.url is None:
             status = "no mail server"
         else:
             self.mailer.send(mail["to"], mail["subject"], mail["text"])

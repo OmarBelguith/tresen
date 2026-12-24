@@ -57,7 +57,7 @@ const field = (label, input, hint) => h("label.field", {}, h("span", {}, label),
 
 async function signIn() {
   clearInterval(timer);
-  const { signup } = await api("/start");
+  const { signup, demo } = await api("/start");
   let creating = signup;
   const draw = () => {
     const on = act(async (e) => {
@@ -68,6 +68,8 @@ async function signIn() {
     });
     root.replaceChildren(h("main.signin", {}, h("img", { src: "/web/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, "Tresen"),
       h("p.soft", {}, "The front desk that answers, books and knows when to call a person."),
+      demo && h("div.panel", {}, h("b", {}, "Try it with a made-up bicycle workshop"), h("p.soft", {}, "You get your own copy for 24 hours. Write as a customer, then see it here as the team. Please enter no real personal data."),
+        h("button.main", { onclick: act(async () => { await api("/demo", "POST"); location.hash = "#/inbox"; await start(); }) }, "Open the demo")),
       h("form.panel", { onsubmit: on },
         creating && field("Company", h("input", { name: "company", required: true, maxlength: 120 })),
         creating && field("Your name", h("input", { name: "name", required: true, maxlength: 120, autocomplete: "name" })),
@@ -102,6 +104,7 @@ function route() {
         ? h("select", { "aria-label": "Company", onchange: (e) => { localStorage.setItem("tresen:company", e.target.value); location.hash = "#/inbox"; start(); } },
           me.companies.map((c) => h("option", { value: c.id, selected: c.id === company.id }, c.name)))
         : h("span", {}, company.name),
+      company.demo_until && h("a", { href: `/chat/${company.slug}`, target: "_blank" }, "Write as a customer"),
       h("button.link", { onclick: act(async () => { await api("/signout", "POST"); me = null; signIn(); }) }, "Sign out"))), main);
   draw(main, Number(number) || null).catch((e) => main.replaceChildren(h("p.empty", {}, e.message)));
 }
