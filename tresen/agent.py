@@ -42,6 +42,7 @@ _FAVOUR = re.compile(  # a price without a number: free, or less than usual
     r"\bgratis\b|\bkosten(?:los|frei)\w*|\bumsonst\b|\bgeschenkt\b|\brabatt\w*|\bnachlass\b|\bprozent\b|\bhalbe\w* preis|\bzur hälfte\b|"
     r"\bgratuit\w*|\bofferte?s?\b|\bremise\b|\bpour cent\b|\bmoitié prix\b", re.I)
 _JUST_FREE = re.compile(r"\b(?:is|are|be|it['’]s|that['’]s|completely|totally|entirely) free\b", re.I)  # may also be about a time
+_TIME_IS_FREE = re.compile(r"\b(?:\w+day|mornings?|afternoons?|noon|slots?|times?|dates?|week|calendar|we|you|one|ones|both|tomorrow) (?:is|are|be) (?:still |also )?free\b", re.I)
 _CANCELLING = re.compile(r"\bcancel\w*|\bstorn\w*|\babsag\w*|\babgesagt|\bannul\w*", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
 
@@ -51,7 +52,7 @@ def _sentences(text: str) -> list[str]:
 
 
 def _is_favour(sentence: str) -> bool:
-    return bool(_FAVOUR.search(sentence) or _JUST_FREE.search(sentence) and not _CLOCK.search(sentence))
+    return bool(_FAVOUR.search(sentence) or _JUST_FREE.search(sentence) and not _CLOCK.search(sentence) and not _TIME_IS_FREE.search(sentence))
 
 
 def calls_a_time_free(text: str) -> bool:
