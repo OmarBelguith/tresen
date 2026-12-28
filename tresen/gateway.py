@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 PRICES = {"anthropic/claude-haiku-5.5": (0.10, 0.50), "openai/gpt-6-luna": (0.10, 0.50),
           "mistralai/mistral-5-flash": (0.105, 0.30), "anthropic/claude-sonnet-5.6": (2.0, 10.0),
           "mistralai/mistral-5-nano": (0.0525, 0.15), "mistral/mistral-5-nano": (0.105, 0.30), "openai/gpt-oss-120b": (0.35, 0.75)}
+OWN_TEMPERATURE = {"mistral/mistral-5-nano", "mistralai/mistral-5-nano"}  # these refuse a request that sets one
 UNLISTED_PRICE = (10.0, 50.0)  # a model without a price is treated as expensive, never as free
 MAX_OUTPUT_TOKENS = 1500
 IMAGE_TOKENS = 3000
@@ -69,7 +70,9 @@ class Gateway:
         self.retries = retries
 
     def body(self, messages: list[dict], schema_name: str, schema: dict, model: str | None = None) -> dict:
-        return {"model": model or self.model, "messages": messages, "max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0,
+        model = model or self.model
+        steady = {} if model in OWN_TEMPERATURE else {"temperature": 0}
+        return {"model": model, "messages": messages, "max_tokens": MAX_OUTPUT_TOKENS, **steady,
                 "response_format": {"type": "json_schema",
                                     "json_schema": {"name": schema_name, "strict": True, "schema": schema}}}
 
