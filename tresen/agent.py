@@ -49,12 +49,24 @@ _MINUTES_BEFORE = re.compile(r"(\d{1,3}) ?(?:minutes?|min\.?|Minuten) (?:before|
 _STEP = re.compile(r"(\d{1,2}) ?[x×*] ?(?:€ ?)?(\d+(?:[.,]\d+)?)(?: ?€| ?EUR)?", re.I)
 _UNTIL = re.compile(r"(?:(?<=\d\d) ?(?:[-–—]|to|à)|\b(?:until|till|bis|jusqu['’]à|ends? at|endet um|finit à)) ?((?:[01]?\d|2[0-3])[:.h][0-5]\d)\b", re.I)
 _ID = re.compile(r" ?\((?:(?:booking|service)(?:_id| id)?:? ?#?\d+|[FS]\d+|HOURS|ABOUT)\)", re.I)
+LANGUAGES = {"en": "English", "de": "German", "fr": "French"}
+_COMMON = {  # words that Dutch, Spanish and the others here do not share
+    "en": set("the and are you my for please what which would like can have yes to it i your on at this thanks".split()),
+    "de": set("der das und ist ein eine einen ich sie wir bitte wann wie für mein meine ihr ihre haben hätte kann kostet nicht mit um am bei danke auf".split()),
+    "fr": set("je vous est les une pour avec quel quelle quand bonjour merci mon ma votre voudrais combien nous avez des".split())}
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
 
 
 def _sentences(text: str) -> list[str]:
     return [x for x in re.split(r"(?<=[.!?])\s+|\n", text) if x]
+
+
+def _language(text: str) -> str | None:
+    """English, German or French, if common words make it clear. None if in doubt."""
+    words = re.findall(r"[^\W\d_]+", text.casefold())
+    counts = sorted(((sum(w in common for w in words), name) for name, common in _COMMON.items()), reverse=True)
+    return counts[0][1] if counts[0][0] >= 2 and counts[0][0] > 2 * counts[1][0] else None
 
 
 def _is_favour(sentence: str) -> bool:
@@ -108,6 +120,7 @@ class Decision:
     service_id: int | None = None
     booking_id: int | None = None
     start: datetime | None = None
+    not_booked: str = ""  # a service that was also mentioned, for the confirmation
     contact: dict = field(default_factory=dict)
     reason: str = ""
     sources: list[str] = field(default_factory=list)
@@ -215,21 +228,17 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
                 if all(getattr(move, k) == getattr(kept, k) for k in ("move", "service_id", "booking_id", "start")) and desk.extra_objection(move) is None:
                     kept = kept.model_copy(update={k: getattr(move, k) for k in ("reply", "calculation", "states_company_facts", "sources")})
                 return desk.settle(kept, done)
+            if move.language != "other":
+                move.language = desk.language or move.language
             done.language = move.language
             feedback = desk.look_up(move) if move.move == "look_up_times" else None
             if feedback is None:
                 objection = desk.objection(move)
                 extra = desk.extra_objection(move) if objection is None else None
-                other = desk.other_wish(move) if objection is None and extra is None else None
-                if objection is None and extra is None and other is None:
+                if objection is None and extra is None:
                     return desk.settle(move, done)
-                if other:
-                    kept = move
-                    feedback = (f"The move is fine. This chat also mentions {other}, which is not booked. If the visitor wants that too, send the same move again "
-                                f"and say in reply that {other} is still open and what you need for it. If not, send the same move again with reply null.")
-                else:
-                    done.objections.append(objection or extra)
-                    feedback = f"Not possible: {objection} Choose another move."
+                done.objections.append(objection or extra)
+                feedback = f"Not possible: {objection} Choose another move."
                 if extra:
                     kept = move.model_copy(update={"reply": None})
                     feedback = f"The move is fine, but not the text in reply: {extra} Send the same move again, with a corrected reply or with null."
@@ -248,6 +257,7 @@ class _Desk:
         self.asked_again = False  # whether the model had to confirm a second booking of one service
         self.shown = ""  # free times the model has been given in this turn
         self.said = "\n".join(m["text"] for m in s.messages if m["author"] == "visitor")
+        self.language = _language(next((m["text"] for m in reversed(s.messages) if m["author"] == "visitor"), "")) or _language(self.said)
 
     def service(self, service_id: int | None) -> dict | None:
         return next((x for x in self.s.services if x["id"] == service_id), None)
@@ -304,13 +314,13 @@ class _Desk:
     def extra_objection(self, move: Move) -> str | None:
         return self._reply(move) if move.move != "reply" and (move.reply or "").strip() else None
 
-    def other_wish(self, move: Move) -> str | None:
-        """Another service that came up in the chat, when a booking is about to be confirmed without a word about it."""
-        if not self.checks or move.move != "book" or (move.reply or "").strip():
-            return None
+    def _other_wish(self, move: Move) -> str:
+        """Another service that came up in this chat and is not booked, so that a confirmation does not pass over it."""
+        if move.move != "book":
+            return ""
         booked = {move.service_id, *(b["service_id"] for b in self.s.bookings)}
         chat = "\n".join(m["text"] for m in self.s.messages).casefold()
-        return next((x["name"] for x in self.s.services if x["id"] not in booked and x["name"].casefold() in chat), None)
+        return next((x["name"] for x in self.s.services if x["id"] not in booked and x["name"].casefold() in chat), "")
 
     def _book(self, move: Move) -> str | None:
         service = self.service(move.service_id)
@@ -360,6 +370,8 @@ class _Desk:
             return None
         text = move.reply or ""
         s = self.s
+        if self.language and _language(text) not in (None, self.language):
+            return f"the visitor writes {LANGUAGES[self.language]}. Write the reply in {LANGUAGES[self.language]}."
         told = "\n".join(m["text"] for m in s.messages if m["author"] in ("agent", "person"))
         company = "\n".join([s.company["name"], s.company["about"], describe_hours(s.company["hours"]), _closed(s), _services(s), _facts(s)])
         known = "\n".join([company, told, self.shown, _booking(s), f"{s.now:%Y-%m-%d %H:%M}"])
@@ -436,6 +448,7 @@ class _Desk:
         d.move, d.reason, d.looked_up = move.move, (move.reason or "").strip(), bool(self.shown)
         d.contact = {k: v for k, v in self.details(move).items() if v and v != self.s.contact.get(k) and self._said(v, k) and (k != "name" or _NAME.fullmatch(v))}
         d.text = _ID.sub("", re.sub(r"\*\*(.+?)\*\*", r"\1", move.reply or "")).strip()
+        d.not_booked = "" if d.text else self._other_wish(move)
         d.sources = move.sources if d.text and move.states_company_facts else []
         if move.move in ("change_booking", "cancel_booking"):
             d.booking_id = self.booking(move)["id"]

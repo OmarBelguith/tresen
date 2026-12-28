@@ -5,7 +5,7 @@ import pytest
 from tests.conftest import EMPTY, MONDAY, rows
 from tresen import db as d
 from tresen import demo
-from tresen.agent import Move, Situation, _Desk
+from tresen.agent import Move, Situation, _Desk, _language
 from tresen.gateway import ModelUnavailable
 
 NAME = {"name": "Jule Brandt", "email": "jule@mail.example"}
@@ -314,11 +314,32 @@ def test_visitors_never_see_ids(db, desk, shop, script):
     assert last(db, shop)["text"] == "It costs 79 €, see you then."
 
 
-@pytest.mark.parametrize("second", ["The bike fitting is still open. Does 11:00 suit you?", None])
-def test_a_second_wish_is_not_left_unmentioned(db, desk, shop, script, services, second):
-    book = {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME}
-    script.plan(book, {**book, "reply": second})
-    ask(desk, shop, "A standard inspection at 10 and a bike fitting at 11:00 on Tuesday. Jule Brandt, jule@mail.example")
-    assert "This chat also mentions Bike fitting" in script.asked[-1][-1]["content"]
-    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith(second or "just write here.")
-    assert stopped(db, shop) == []
+@pytest.mark.parametrize("remark, heard", [
+    (None, "Bike fitting is not booked yet. If you'd like that too, just tell me."),
+    ("The bike fitting is still open. Does another day suit you?", "Does another day suit you?"),
+    ("The bike fitting costs 55 €.", "Bike fitting is not booked yet. If you'd like that too, just tell me."),
+])
+def test_a_second_wish_is_not_left_unmentioned(db, desk, shop, script, services, remark, heard):
+    book = {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME, "reply": remark}
+    script.plan(book, book)
+    ask(desk, shop, "A standard inspection at 10 and a bike fitting on Tuesday. Jule Brandt, jule@mail.example")
+    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith(heard)
+
+
+def test_it_answers_in_the_visitors_language(db, desk, shop, script, services):
+    script.plan({"language": "de", "reply": "Ich kann Ihnen das gerne sagen, bitte haben Sie Geduld mit mir."}, {"language": "de", "reply": "Happy to help. Which day would you like?"},
+                {"language": "de", "move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME})
+    number = ask(desk, shop, "I would like a check for my bike please.")
+    assert last(db, shop)["text"].startswith("Happy") and "Write the reply in English" in stopped(db, shop)[0]
+    desk.visitor_writes(shop, number, "Inspection, Tuesday 10:00. Jule Brandt, jule@mail.example")
+    desk.answer(shop, number)
+    assert last(db, shop)["text"].startswith("You're booked")
+
+
+@pytest.mark.parametrize("text, language", [
+    ("Yes, 10:00 for the fitting please.", "en"), ("Was kostet eine Inspektion?", "de"), ("Bonjour, quand avez-vous une place ?", "fr"),
+    ("¿Cuánto cuesta la inspección de una bicicleta?", None), ("Merhaba, fiyat ne kadar?", None), ("Is het mogelijk om morgen te komen?", None),
+    ("Puncture repair", None), ("", None),
+])
+def test_languages_are_only_named_when_clear(text, language):
+    assert _language(text) == language

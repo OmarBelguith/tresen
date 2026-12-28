@@ -27,6 +27,10 @@ _TEXTS = {
         "en": "I'd rather have a colleague answer that. I've passed your message on, and they will get back to you.",
         "de": "Das beantwortet am besten eine Kollegin oder ein Kollege. Ich habe Ihre Nachricht weitergegeben, jemand meldet sich bei Ihnen.",
         "fr": "Je préfère qu'un collègue vous réponde. J'ai transmis votre message, quelqu'un reviendra vers vous."},
+    "not_booked": {
+        "en": "{service} is not booked yet. If you'd like that too, just tell me.",
+        "de": "{service} ist noch nicht gebucht. Wenn Sie das auch möchten, schreiben Sie es einfach hier.",
+        "fr": "{service} n'est pas encore réservé. Si vous le souhaitez aussi, dites-le-moi ici."},
     "handover_rest": {
         "en": "A colleague will answer the rest. I've passed your message on, and they will get back to you.",
         "de": "Den Rest beantwortet eine Kollegin oder ein Kollege. Ich habe Ihre Nachricht weitergegeben, jemand meldet sich bei Ihnen.",
