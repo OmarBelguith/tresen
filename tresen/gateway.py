@@ -113,6 +113,7 @@ class Gateway:
                     return data, _cost(body["model"], data.get("usage") or {})
                 reason = str(data["error"])[:200]
             elif r is not None and r.status_code in {400, 401, 402, 403, 404, 422}:
+                log.error("model service refused the request (HTTP %s): %s", r.status_code, r.text[:500])
                 raise ModelUnavailable(f"The model service refused the request (HTTP {r.status_code}).")
             elif r is not None:
                 reason = f"HTTP {r.status_code}"
