@@ -47,6 +47,8 @@ _TIME_IS_FREE = re.compile(r"\b(?:\w+day|mornings?|afternoons?|noon|slots?|times
 _CANCELLING = re.compile(r"\bcancel\w*|\bstorn\w*|\babsag\w*|\babgesagt|\bannul\w*", re.I)
 _MINUTES_BEFORE = re.compile(r"(\d{1,3}) ?(?:minutes?|min\.?|Minuten) (?:before|earlier|vor|avant)", re.I)
 _STEP = re.compile(r"(\d{1,2}) ?[x×*] ?(?:€ ?)?(\d+(?:[.,]\d+)?)(?: ?€| ?EUR)?", re.I)
+_UNTIL = re.compile(r"(?:(?<=\d\d) ?(?:[-–—]|to|à)|\b(?:until|till|bis|jusqu['’]à|ends? at|endet um|finit à)) ?((?:[01]?\d|2[0-3])[:.h][0-5]\d)\b", re.I)
+_ID = re.compile(r" ?\((?:(?:booking|service)(?:_id| id)?:? ?#?\d+|[FS]\d+|HOURS|ABOUT)\)", re.I)
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
 
@@ -119,12 +121,13 @@ INSTRUCTIONS = """You are the front desk of {company}. You answer people who wri
 
 Each time, choose exactly one move:
 - look_up_times: get free times for a service. Needs service_id, from_date and to_date (YYYY-MM-DD). Do this before you offer or book a time. Send booking_id only to move that booking: its own time then counts as free. Offer times for several bookings that do not overlap.
-- book: needs service_id, start (YYYY-MM-DDTHH:MM, from the free times), name, and an email or phone. Only when the visitor has chosen that service and that time, and has given those details. The visitor gets a confirmation automatically. One move makes one booking. If they want several, such as two services or two bikes, book the first one and use reply to ask about the next.
+- book: needs service_id, start (YYYY-MM-DDTHH:MM, from the free times), name, and an email or phone. Only when the visitor has chosen that service and that time, and has given those details. The visitor gets a confirmation automatically. One move makes one booking.
 - change_booking: moves one of the visitor's bookings. Needs booking_id, and start, from the free times, chosen by the visitor.
 - cancel_booking: only when the visitor clearly asks to cancel. Needs booking_id.
 - reply: text for the visitor, in reply.
 - hand_over: a person takes over. Say why in reason. The visitor is told so automatically.
 With book, change_booking, cancel_booking and hand_over, reply is null unless something else is still open: then it holds only that, and never repeats the booking or the handover.
+If the visitor wants several bookings, such as two services or two bikes, book the first one, and in reply ask about the next one or say which of its times are free. Never leave it unmentioned.
 
 Rules for replies:
 - Only state what is in the company information below. Set states_company_facts to true when a reply says anything about the company, its services, prices or policies, and list the ids you used in sources, such as "F2", "S1", "HOURS" or "ABOUT".
@@ -133,6 +136,7 @@ Rules for replies:
 - If one message has a question you can answer and one you cannot, hand over, and answer the first one in reply.
 - When you add up or multiply prices, list every step in calculation as quantity x price, such as ["1 x 40", "2 x 5"], and give the exact total. Otherwise leave it empty.
 - If someone wants something but it is unclear what, ask one short question.
+- Never show ids such as booking_id, "F2" or "S1" to the visitor.
 - Never say that something is booked, changed or cancelled. Use the move for it.
 - Offer two or three free times, not a long list. Ask for missing details together, in one message.
 - Write in the visitor's language, short and friendly, without markdown. Two or three sentences are enough.
@@ -216,10 +220,16 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
             if feedback is None:
                 objection = desk.objection(move)
                 extra = desk.extra_objection(move) if objection is None else None
-                if objection is None and extra is None:
+                other = desk.other_wish(move) if objection is None and extra is None else None
+                if objection is None and extra is None and other is None:
                     return desk.settle(move, done)
-                done.objections.append(objection or extra)
-                feedback = f"Not possible: {objection} Choose another move."
+                if other:
+                    kept = move
+                    feedback = (f"The move is fine. This chat also mentions {other}, which is not booked. If the visitor wants that too, send the same move again "
+                                f"and say in reply that {other} is still open and what you need for it. If not, send the same move again with reply null.")
+                else:
+                    done.objections.append(objection or extra)
+                    feedback = f"Not possible: {objection} Choose another move."
                 if extra:
                     kept = move.model_copy(update={"reply": None})
                     feedback = f"The move is fine, but not the text in reply: {extra} Send the same move again, with a corrected reply or with null."
@@ -294,6 +304,14 @@ class _Desk:
     def extra_objection(self, move: Move) -> str | None:
         return self._reply(move) if move.move != "reply" and (move.reply or "").strip() else None
 
+    def other_wish(self, move: Move) -> str | None:
+        """Another service that came up in the chat, when a booking is about to be confirmed without a word about it."""
+        if not self.checks or move.move != "book" or (move.reply or "").strip():
+            return None
+        booked = {move.service_id, *(b["service_id"] for b in self.s.bookings)}
+        chat = "\n".join(m["text"] for m in self.s.messages).casefold()
+        return next((x["name"] for x in self.s.services if x["id"] not in booked and x["name"].casefold() in chat), None)
+
     def _book(self, move: Move) -> str | None:
         service = self.service(move.service_id)
         if service is None:
@@ -362,7 +380,8 @@ class _Desk:
         if not self._favours_are_real(text, move.sources):
             return "nothing in the company information makes this free or cheaper. Give the listed price, or hand over."
         allowed = _numbers(known) | totals | _numbers(self.said)
-        plain = re.sub(r"(?m)^\s*\d[.)]\s", "", text)
+        ends = self._end_times()
+        plain = _UNTIL.sub(lambda m: " " if _numbers(m[1].replace("h", ":")) & ends else m[0], re.sub(r"(?m)^\s*\d[.)]\s", "", text))
         early = self._earlier_times(move.sources) if not calls_a_time_free(text) else set()  # "drop it off from 8:30"
         for number in _NUMBER.findall(_split_dates(plain)):
             if _number(number) not in allowed | early and not (number.isdigit() and int(number) <= 3):
@@ -383,6 +402,14 @@ class _Desk:
             return "both are"
         booked = {b["service_id"] for b in self.s.bookings}
         return next((f"{x['name']} is" for x in self.s.services if x["id"] not in booked and x["name"].casefold() in sentence.casefold()), None)
+
+    def _end_times(self) -> set[str]:
+        """When something ends that starts at a free or booked time. Only allowed as "until 12:30" or "10:30-12:30"."""
+        ends = {f"{b['until'].astimezone(self.s.now.tzinfo):%H:%M}" for b in self.s.bookings}
+        for hour, minute in re.findall(r"\b(\d\d):(\d\d)\b", self.shown):
+            at = self.s.now.replace(hour=int(hour), minute=int(minute))
+            ends |= {f"{at + timedelta(minutes=x['minutes']):%H:%M}" for x in self.s.services}
+        return ends
 
     def _earlier_times(self, sources: list[str]) -> set[str]:
         """9:00 with "up to 30 minutes before the appointment" gives 8:30."""
@@ -408,7 +435,7 @@ class _Desk:
     def settle(self, move: Move, d: Decision) -> Decision:
         d.move, d.reason, d.looked_up = move.move, (move.reason or "").strip(), bool(self.shown)
         d.contact = {k: v for k, v in self.details(move).items() if v and v != self.s.contact.get(k) and self._said(v, k) and (k != "name" or _NAME.fullmatch(v))}
-        d.text = re.sub(r"\*\*(.+?)\*\*", r"\1", move.reply or "").strip()
+        d.text = _ID.sub("", re.sub(r"\*\*(.+?)\*\*", r"\1", move.reply or "")).strip()
         d.sources = move.sources if d.text and move.states_company_facts else []
         if move.move in ("change_booking", "cancel_booking"):
             d.booking_id = self.booking(move)["id"]
