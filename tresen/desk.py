@@ -150,7 +150,8 @@ class Desk:
         if x.move == "reply":
             return x.text
         name, service, start = self._names(t, conversation, x)
-        return " ".join(filter(None, [text(name, x.language, service=service, when=when(start, x.language)), x.text]))
+        return " ".join(filter(None, [text(name, x.language, service=service, when=when(start, x.language)), x.text,
+                                     x.not_booked and text("not_booked", x.language, service=x.not_booked)]))
 
     def _names(self, t: Company, conversation: dict, x: Decision) -> tuple[str, str, datetime]:
         zone = ZoneInfo(t.profile()["timezone"])
