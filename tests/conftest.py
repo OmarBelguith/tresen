@@ -14,7 +14,7 @@ from tresen.desk import Desk
 from tresen.gateway import Gateway, Reply
 
 MONDAY = datetime(2027, 1, 11, 9, 0, tzinfo=UTC)  # 10:00 in Hamburg. The workshop is closed on Mondays.
-EMPTY = {"language": "en", "move": "reply", "service_id": None, "from_date": None, "to_date": None, "start": None, "name": None, "email": None,
+EMPTY = {"language": "en", "move": "reply", "service_id": None, "booking_id": None, "calculation": [], "from_date": None, "to_date": None, "start": None, "name": None, "email": None,
          "phone": None, "reply": None, "states_company_facts": False, "sources": [], "reason": None}
 
 

@@ -48,8 +48,8 @@ class Prepared(Gateway):
         self.model, self.moves = "prepared", moves
 
     def complete(self, messages, schema_name, schema, model=None) -> Reply:
-        empty = dict.fromkeys(("service_id", "from_date", "to_date", "start", "name", "email", "phone", "reply", "reason"))
-        return Reply(json.dumps({**empty, "language": "en", "move": "reply", "states_company_facts": False, "sources": [], **self.moves.pop(0)}), "prepared", 0.0, 0)
+        empty = dict.fromkeys(("service_id", "booking_id", "from_date", "to_date", "start", "name", "email", "phone", "reply", "reason"))
+        return Reply(json.dumps({**empty, "language": "en", "move": "reply", "states_company_facts": False, "sources": [], "calculation": [], **self.moves.pop(0)}), "prepared", 0.0, 0)
 
 
 def fill_examples(db: Database, company_id: int) -> None:

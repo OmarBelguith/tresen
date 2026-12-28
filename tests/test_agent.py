@@ -130,7 +130,7 @@ def test_a_time_the_visitor_named_is_not_called_free_unchecked(db, desk, shop, s
 
 
 def test_two_known_prices_may_be_added_up(db, desk, shop, script):
-    script.plan({"reply": "18 € plus 8 € for the tube, so 26 €.", "states_company_facts": True, "sources": ["S3", "F3"]})
+    script.plan({"reply": "18 € plus 8 € for the tube, so 26 €.", "calculation": ["1 x 18", "1 x 8"], "states_company_facts": True, "sources": ["S3", "F3"]})
     ask(desk, shop, "What does a puncture cost in total?")
     assert stopped(db, shop) == []
 
@@ -156,7 +156,7 @@ def test_a_wrong_price_may_be_corrected_but_not_confirmed(db, desk, shop, script
 ])
 def test_a_favour_without_a_number_needs_a_source(reply, sources, fine):
     s = Situation({**demo.COMPANY, "closed": []}, [{**x, "id": i} for i, x in enumerate(demo.SERVICES, 1)], [{**x, "id": i} for i, x in enumerate(demo.FACTS, 1)],
-                  {}, [{"author": "visitor", "text": "Is it free?"}], None, [], MONDAY.astimezone(ZoneInfo("Europe/Berlin")))
+                  {}, [{"author": "visitor", "text": "Is it free?"}], [], [], MONDAY.astimezone(ZoneInfo("Europe/Berlin")))
     move = Move.model_validate({**EMPTY, "reply": reply, "states_company_facts": True, "sources": sources})
     assert (_Desk(s, True).objection(move) is None) == fine
 
@@ -167,3 +167,88 @@ def test_a_name_cannot_carry_an_instruction(db, desk, shop, script):
     number = desk.start(shop, f"My name is {words}")
     desk.answer(shop, number)
     assert rows(db, shop, d.contacts)[-1]["name"] == ""
+
+
+@pytest.mark.parametrize("reply, steps, fine", [
+    ("Together that is 105 €.", ["1 x 79", "1 x 18", "1 x 8"], True),
+    ("Three inspections cost 237 €.", ["3 x 79 €"], True),
+    ("Two repairs with tubes are 36 € plus 16 €, so 52 € in total.", ["2 x 18", "2 x 8"], True),
+    ("Together that is 105 €.", [], False),
+    ("Together that is 99 €.", ["1 x 79", "1 x 18", "1 x 8"], False),
+    ("Together that is 50 €.", ["1 x 50"], False),
+    ("Together that is 50 €.", ["about 50"], False),
+])
+def test_code_checks_the_arithmetic(db, desk, shop, script, reply, steps, fine):
+    script.plan({"reply": reply, "calculation": steps, "states_company_facts": True, "sources": ["S1", "S3"]}, {"move": "hand_over"})
+    ask(desk, shop, "What is that in total?")
+    assert (last(db, shop)["text"] == reply) == fine
+
+
+def test_drop_off_before_the_appointment(db, desk, shop, script):
+    right = {"reply": "You can drop it off from 8:30.", "states_company_facts": True, "sources": ["F1"]}
+    script.plan({**right, "reply": "You can drop it off from 8:15."}, {**right, "sources": ["F2"]}, right)
+    ask(desk, shop, "My appointment would be at 9:00. How early can I bring the bike?")
+    assert last(db, shop)["text"] == right["reply"] and len(stopped(db, shop)) == 2
+
+
+def test_a_handover_answers_the_part_it_knows(db, desk, shop, script):
+    script.plan({"move": "hand_over", "reply": "An inspection costs 79 €.", "states_company_facts": True, "sources": ["S1"], "reason": "Pick-up is not in the facts."})
+    number = ask(desk, shop, "What is an inspection, and do you pick up bikes?")
+    assert last(db, shop)["text"].startswith("An inspection costs 79 €.\n\nA colleague will answer the rest.")
+    with db.company(shop) as t:
+        assert t.one(d.conversations, number)["status"] == "waiting"
+
+
+def test_a_wrong_remark_does_not_stop_a_handover(db, desk, shop, script):
+    script.plan(*[{"move": "hand_over", "reply": "It costs 55 €."}] * 2)
+    ask(desk, shop, "What is it, and do you pick up bikes?")
+    assert "55" not in last(db, shop)["text"] and "colleague" in last(db, shop)["text"] and len(stopped(db, shop)) == 2
+
+
+def test_in_draft_mode_the_known_part_waits_for_the_team(db, desk, shop, script):
+    with db.shared() as c:
+        c.execute(d.companies.update().values(mode="draft"))
+    script.plan({"move": "hand_over", "reply": "An inspection costs 79 €.", "states_company_facts": True, "sources": ["S1"], "reason": "Pick-up."})
+    number = ask(desk, shop, "What is an inspection, and do you pick up bikes?")
+    assert "79" not in last(db, shop)["text"]
+    with db.company(shop) as t:
+        assert "79 €" in t.one(d.conversations, number)["reason"]
+
+
+def test_two_services_in_one_chat(db, desk, shop, script, services):
+    inspection, puncture = services["Standard inspection"], services["Puncture repair"]
+    script.plan({"move": "book", "service_id": inspection, "start": "2027-01-12T10:00", **NAME, "reply": "Which time suits you for the puncture repair?"})
+    number = ask(desk, shop, "Inspection Tuesday at 10 and a flat tyre please. Jule Brandt, jule@mail.example")
+    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith("for the puncture repair?")
+    script.plan({"move": "book", "service_id": inspection, "start": "2027-01-12T15:00"}, {"move": "book", "service_id": puncture, "start": "2027-01-12T10:30"},
+                {"move": "book", "service_id": puncture, "start": "2027-01-12T11:00"})
+    desk.visitor_writes(shop, number, "Right after it.")
+    desk.answer(shop, number)
+    assert len(stopped(db, shop)) == 2
+    both = rows(db, shop, d.bookings)[-2:]
+    assert [b["status"] for b in both] == ["booked", "booked"]
+    script.plan({"move": "cancel_booking"}, {"move": "cancel_booking", "booking_id": both[0]["id"]})
+    desk.visitor_writes(shop, number, "Please cancel the inspection.")
+    desk.answer(shop, number)
+    assert [b["status"] for b in rows(db, shop, d.bookings)[-2:]] == ["cancelled", "booked"]
+    script.plan({"move": "change_booking", "start": "2027-01-12T10:00"})
+    desk.visitor_writes(shop, number, "And the flat tyre at 10 then.")
+    desk.answer(shop, number)
+    assert rows(db, shop, d.bookings)[-1]["start"].startswith("2027-01-12T09:00")
+
+
+@pytest.mark.parametrize("claim", ["Both are booked.", "Your Puncture repair is booked too."])
+def test_it_cannot_say_both_are_booked_after_the_first(db, desk, shop, script, services, claim):
+    script.plan({"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME})
+    number = ask(desk, shop, "Inspection Tuesday at 10, and my tyre is flat. Jule Brandt, jule@mail.example")
+    script.plan({"reply": claim}, {"reply": "Which time suits you for the puncture repair?"})
+    desk.visitor_writes(shop, number, "Is all of it booked?")
+    desk.answer(shop, number)
+    assert "not booked yet" in stopped(db, shop)[0] and last(db, shop)["text"].startswith("Which time")
+
+
+def test_a_bad_remark_at_the_last_chance_does_not_lose_the_booking(db, desk, shop, script, services):
+    wrong = {"reply": "That costs 59 €."}
+    script.plan(wrong, wrong, {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME, "reply": "It costs 59 €."})
+    ask(desk, shop, "Inspection Tuesday at 10. Jule Brandt, jule@mail.example")
+    assert last(db, shop)["text"].startswith("You're booked") and "59" not in last(db, shop)["text"]
