@@ -1,0 +1,35 @@
+[project]
+name = "tresen"
+version = "0.1.0"
+description = "An open-source AI front desk: answers leads, books appointments and hands over to a person when it is not sure."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["fastapi>=0.115", "httpx>=0.27", "psycopg[binary]>=3.2", "pydantic>=2.9", "sqlalchemy>=2.0", "tzdata", "uvicorn>=0.32"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["tresen*"]
+
+[tool.setuptools.package-data]
+tresen = ["web/*"]
+
+[tool.vercel]
+entrypoint = "vercel_app:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 160
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008", "B905", "E501"]

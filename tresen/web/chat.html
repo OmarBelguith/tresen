@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<link rel="stylesheet" href="/web/chat.css">
+<header><strong id="company"></strong><span>An AI assistant answers first. A person can take over at any time.</span></header>
+<main id="messages" aria-live="polite"></main>
+<p id="problem" role="alert"></p>
+<form id="write">
+  <textarea id="text" rows="1" maxlength="2000" aria-label="Your message" placeholder="Write a message"></textarea>
+  <button>Send</button>
+</form>
+<script src="/web/chat.js"></script>
+</html>
