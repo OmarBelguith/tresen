@@ -14,7 +14,7 @@ from tresen.desk import Desk
 from tresen.gateway import Gateway, Reply
 
 MONDAY = datetime(2027, 1, 11, 9, 0, tzinfo=UTC)  # 10:00 in Hamburg. The workshop is closed on Mondays.
-EMPTY = {"language": "en", "move": "reply", "service_id": None, "booking_id": None, "calculation": [], "from_date": None, "to_date": None, "start": None, "name": None, "email": None,
+EMPTY = {"language": "en", "move": "reply", "service_id": None, "from_date": None, "to_date": None, "start": None, "name": None, "email": None,
          "phone": None, "reply": None, "states_company_facts": False, "sources": [], "reason": None}
 
 
@@ -25,17 +25,14 @@ class Script(Gateway):
         self.moves, self.asked, self.before = [], [], None
 
     def plan(self, *moves):
-        self.moves += [m if isinstance(m, Exception) else {**EMPTY, **m} for m in moves]
+        self.moves += [{**EMPTY, **m} for m in moves]
 
     def complete(self, messages, schema_name, schema, model=None):
         self.asked.append([dict(m) for m in messages])
         if self.before:
             hook, self.before = self.before, None
             hook()
-        move = self.moves.pop(0)
-        if isinstance(move, Exception):
-            raise move
-        return Reply(json.dumps(move), "script", 0.001, 5)
+        return Reply(json.dumps(self.moves.pop(0)), "script", 0.001, 5)
 
 
 class Clock:

@@ -27,10 +27,6 @@ _TEXTS = {
         "en": "I'd rather have a colleague answer that. I've passed your message on, and they will get back to you.",
         "de": "Das beantwortet am besten eine Kollegin oder ein Kollege. Ich habe Ihre Nachricht weitergegeben, jemand meldet sich bei Ihnen.",
         "fr": "Je préfère qu'un collègue vous réponde. J'ai transmis votre message, quelqu'un reviendra vers vous."},
-    "handover_rest": {
-        "en": "A colleague will answer the rest. I've passed your message on, and they will get back to you.",
-        "de": "Den Rest beantwortet eine Kollegin oder ein Kollege. Ich habe Ihre Nachricht weitergegeben, jemand meldet sich bei Ihnen.",
-        "fr": "Un collègue répondra au reste. J'ai transmis votre message, quelqu'un reviendra vers vous."},
     "leave_contact": {
         "en": " Please leave an email address or phone number here so they can reach you.",
         "de": " Hinterlassen Sie hier bitte eine E-Mail-Adresse oder Telefonnummer, damit wir Sie erreichen.",
