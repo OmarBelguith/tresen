@@ -25,14 +25,17 @@ class Script(Gateway):
         self.moves, self.asked, self.before = [], [], None
 
     def plan(self, *moves):
-        self.moves += [{**EMPTY, **m} for m in moves]
+        self.moves += [m if isinstance(m, Exception) else {**EMPTY, **m} for m in moves]
 
     def complete(self, messages, schema_name, schema, model=None):
         self.asked.append([dict(m) for m in messages])
         if self.before:
             hook, self.before = self.before, None
             hook()
-        return Reply(json.dumps(self.moves.pop(0)), "script", 0.001, 5)
+        move = self.moves.pop(0)
+        if isinstance(move, Exception):
+            raise move
+        return Reply(json.dumps(move), "script", 0.001, 5)
 
 
 class Clock:

@@ -6,6 +6,7 @@ from tests.conftest import EMPTY, MONDAY, rows
 from tresen import db as d
 from tresen import demo
 from tresen.agent import Move, Situation, _Desk
+from tresen.gateway import ModelUnavailable
 
 NAME = {"name": "Jule Brandt", "email": "jule@mail.example"}
 
@@ -202,7 +203,7 @@ def test_a_handover_answers_the_part_it_knows(db, desk, shop, script):
 def test_a_wrong_remark_does_not_stop_a_handover(db, desk, shop, script):
     script.plan(*[{"move": "hand_over", "reply": "It costs 55 €."}] * 2)
     ask(desk, shop, "What is it, and do you pick up bikes?")
-    assert "55" not in last(db, shop)["text"] and "colleague" in last(db, shop)["text"] and len(stopped(db, shop)) == 2
+    assert "55" not in last(db, shop)["text"] and "colleague" in last(db, shop)["text"] and len(stopped(db, shop)) == 1
 
 
 def test_in_draft_mode_the_known_part_waits_for_the_team(db, desk, shop, script):
@@ -249,6 +250,39 @@ def test_it_cannot_say_both_are_booked_after_the_first(db, desk, shop, script, s
 
 def test_a_bad_remark_at_the_last_chance_does_not_lose_the_booking(db, desk, shop, script, services):
     wrong = {"reply": "That costs 59 €."}
-    script.plan(wrong, wrong, {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME, "reply": "It costs 59 €."})
+    script.plan(wrong, wrong, {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME, "reply": "It costs 59 €."}, wrong)
     ask(desk, shop, "Inspection Tuesday at 10. Jule Brandt, jule@mail.example")
     assert last(db, shop)["text"].startswith("You're booked") and "59" not in last(db, shop)["text"]
+
+
+@pytest.mark.parametrize("next_move", [{"move": "look_up_times"}, {"move": "reply", "reply": "Done?"}, {"language": "xx"}, "same", ModelUnavailable("Down.")])
+def test_a_booking_is_never_lost_over_the_remark_beside_it(db, desk, shop, script, services, next_move):
+    book = {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME}
+    good = {**book, "reply": "Which time suits you for the fitting?"}
+    script.plan({**book, "reply": "The fitting is half price."}, good if next_move == "same" else next_move)
+    ask(desk, shop, "Inspection Tuesday at 10, and a fitting. Jule Brandt, jule@mail.example")
+    assert rows(db, shop, d.bookings)[-1]["start"].startswith("2027-01-12T09:00")
+    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith("the fitting?") == (next_move == "same")
+
+
+def test_it_may_say_it_will_check_what_is_free(db, desk, shop, script):
+    script.plan({"reply": "I will check what is free for it."})
+    ask(desk, shop, "And a fitting?")
+    assert stopped(db, shop) == []
+
+
+def test_the_address_in_the_description_is_a_source(db, desk, shop, script):
+    script.plan({"reply": "We are a bicycle workshop.", "states_company_facts": True, "sources": ["About"]})
+    ask(desk, shop, "What are you?")
+    assert stopped(db, shop) == []
+
+
+def test_the_same_service_twice_needs_a_second_look(db, desk, shop, script, services):
+    book = {"move": "book", "service_id": services["Standard inspection"], **NAME}
+    script.plan({**book, "start": "2027-01-12T10:00"})
+    number = ask(desk, shop, "Two bikes, two inspections, Tuesday from 10. Jule Brandt, jule@mail.example")
+    script.plan(*[{**book, "start": "2027-01-12T11:00"}] * 2)
+    desk.visitor_writes(shop, number, "Yes, the second bike at 11.")
+    desk.answer(shop, number)
+    assert len(stopped(db, shop)) == 1
+    assert [b["status"] for b in rows(db, shop, d.bookings)[-2:]] == ["booked", "booked"]

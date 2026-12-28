@@ -182,7 +182,7 @@ function drawThread(box, c, refresh) {
 
 function notes(detail, names) {
   const parts = [];
-  const sources = (detail.sources || []).map((s) => (s === "HOURS" ? "opening hours" : names[s])).filter(Boolean);
+  const sources = (detail.sources || []).map((s) => ({ HOURS: "opening hours", ABOUT: "company description" }[s] || names[s])).filter(Boolean);
   if (sources.length) parts.push(h("span", {}, "From: ", [...new Set(sources)].join(", ")));
   for (const stopped of detail.stopped || detail.objections || []) parts.push(h("span.stopped", {}, "Check stopped an earlier try: ", stopped));
   return parts.length ? h("div.notes", {}, parts) : null;
