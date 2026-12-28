@@ -26,6 +26,7 @@ OWN_TEMPERATURE = {"mistral/mistral-5-nano", "mistralai/mistral-5-nano"}  # thes
 UNLISTED_PRICE = (10.0, 50.0)  # a model without a price is treated as expensive, never as free
 MAX_OUTPUT_TOKENS = 1500
 IMAGE_TOKENS = 3000
+BUSY_WAIT, LONGEST_WAIT = 5.0, 10.0  # seconds before asking a busy service again
 
 
 class CapReached(RuntimeError):
@@ -68,17 +69,17 @@ class Gateway:
         self.api_key = api_key or os.environ.get("TRESEN_MODEL_KEY") or os.environ.get("OPENROUTER_API_KEY") or ""
         self.client = client or httpx.Client(timeout=120)
         self.retries = retries
+        self.backups = [x.strip() for x in os.environ.get("TRESEN_MODEL_BACKUPS", "").split(",") if x.strip()]
 
     def body(self, messages: list[dict], schema_name: str, schema: dict, model: str | None = None) -> dict:
         model = model or self.model
-        steady = {} if model in OWN_TEMPERATURE else {"temperature": 0}
-        return {"model": model, "messages": messages, "max_tokens": MAX_OUTPUT_TOKENS, **steady,
-                "response_format": {"type": "json_schema",
-                                    "json_schema": {"name": schema_name, "strict": True, "schema": schema}}}
+        return _for_model({"messages": messages, "max_tokens": MAX_OUTPUT_TOKENS,
+                           "response_format": {"type": "json_schema",
+                                               "json_schema": {"name": schema_name, "strict": True, "schema": schema}}}, model)
 
     def complete(self, messages: list[dict], schema_name: str, schema: dict, model: str | None = None) -> Reply:
         body = self.body(messages, schema_name, schema, model)
-        reservation = self.budget.reserve(_most(body))
+        reservation = self.budget.reserve(max(_most({**body, "model": m}) for m in [body["model"], *self.backups]))
         cost = 0.0
         started = time.monotonic()
         try:
@@ -101,30 +102,50 @@ class Gateway:
             self.budget.settle(reservation, cost)
 
     def _post(self, body: dict) -> tuple[dict, float]:
-        reason = ""
+        """Asks the model, then the backups when it is busy, and then waits before the next round."""
+        reason, wait = "", 0.0
         for attempt in range(self.retries):
-            try:
-                r = self.client.post(f"{self.base_url}/chat/completions", json=body,
-                                     headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
-            except httpx.HTTPError as exc:
-                r, reason = None, type(exc).__name__
-            if r is not None and r.status_code == 200:
+            if attempt:
+                time.sleep(wait)
+            wait = min(2 ** attempt, 8)
+            for model in dict.fromkeys([body["model"], *self.backups]):
                 try:
-                    data = r.json()
-                except json.JSONDecodeError as exc:
-                    raise ModelUnavailable("The model service sent an answer that makes no sense.") from exc
-                if "error" not in data:
-                    return data, _cost(body["model"], data.get("usage") or {})
-                reason = str(data["error"])[:200]
-            elif r is not None and r.status_code in {400, 401, 402, 403, 404, 422}:
-                log.error("model service refused the request (HTTP %s): %s", r.status_code, r.text[:500])
-                raise ModelUnavailable(f"The model service refused the request (HTTP {r.status_code}).")
-            elif r is not None:
-                reason = f"HTTP {r.status_code}"
-            if attempt + 1 < self.retries:
-                time.sleep(min(2 ** attempt, 8))
+                    r = self.client.post(f"{self.base_url}/chat/completions", json=_for_model(body, model),
+                                         headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
+                except httpx.HTTPError as exc:
+                    reason = type(exc).__name__
+                    continue
+                if r.status_code == 200:
+                    try:
+                        data = r.json()
+                    except json.JSONDecodeError as exc:
+                        raise ModelUnavailable("The model service sent an answer that makes no sense.") from exc
+                    if "error" not in data:
+                        return data, _cost(model, data.get("usage") or {})
+                    reason = str(data["error"])[:200]
+                elif r.status_code in {400, 401, 402, 403, 404, 422}:
+                    log.error("model service refused %s (HTTP %s): %s", model, r.status_code, r.text[:500])
+                    if model == body["model"]:
+                        raise ModelUnavailable(f"The model service refused the request (HTTP {r.status_code}).")
+                else:
+                    reason = f"HTTP {r.status_code}"
+                    if r.status_code == 429:
+                        wait = max(wait, _asked_to_wait(r), BUSY_WAIT)
         log.warning("model call failed after %s attempts: %s", self.retries, reason)
         raise ModelUnavailable("The model service did not answer.")
+
+
+def _for_model(body: dict, model: str) -> dict:
+    steady = {} if model in OWN_TEMPERATURE else {"temperature": 0}
+    return {**{k: v for k, v in body.items() if k != "temperature"}, "model": model, **steady}
+
+
+def _asked_to_wait(r: httpx.Response) -> float:
+    """Retry-After in seconds. Someone is waiting in a chat, so never longer than LONGEST_WAIT."""
+    try:
+        return min(float(r.headers.get("retry-after", 0)), LONGEST_WAIT)
+    except ValueError:
+        return 0.0
 
 
 def _most(body: dict) -> float:

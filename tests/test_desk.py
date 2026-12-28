@@ -216,6 +216,38 @@ def test_a_cut_off_answer_gets_a_second_try():
     assert reply.text == "ok" and reply.cost_usd == 0.02 and sizes[1] > sizes[0]
 
 
+def busy_service(monkeypatch, *codes, backups="b"):
+    """Answers with these codes in turn, and notes the models asked and the seconds waited."""
+    asked, waited, codes = [], [], list(codes)
+    monkeypatch.setenv("TRESEN_MODEL_BACKUPS", backups)
+    monkeypatch.setattr("tresen.gateway.time.sleep", waited.append)
+
+    def answer(request):
+        asked.append(json.loads(request.content)["model"])
+        body = {"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}], "usage": {"cost": 0.01}}
+        return httpx.Response(codes.pop(0), json=body, headers={"retry-after": "60"})
+
+    gateway = Gateway("a", client=httpx.Client(transport=httpx.MockTransport(answer)))
+    return lambda: gateway.complete([{"role": "user", "content": "x"}], "s", {}), asked, waited
+
+
+def test_a_backup_model_answers_when_the_first_is_busy(monkeypatch):
+    ask, asked, waited = busy_service(monkeypatch, 429, 200)
+    assert ask().text == "ok" and asked == ["a", "b"] and waited == []
+
+
+def test_it_waits_when_every_model_is_busy_but_not_for_long(monkeypatch):
+    ask, asked, waited = busy_service(monkeypatch, 429, 403, 200)
+    assert ask().text == "ok" and asked == ["a", "b", "a"] and waited == [10.0]
+
+
+def test_a_refusal_of_the_first_model_is_not_hidden(monkeypatch):
+    ask, asked, _ = busy_service(monkeypatch, 403)
+    with pytest.raises(ModelUnavailable, match="403"):
+        ask()
+    assert asked == ["a"]
+
+
 def test_numbers_are_compared_by_value():
     assert _number("1.200,00") == _number("1200") == _number("1,200.00")
     assert _number("9:00") == "09:00"
