@@ -36,9 +36,26 @@ _NOT = re.compile(r"\b(?:not|cannot|nicht|kein\w*|pas)\b|n['’]t\b", re.I)
 _CLAIMS_FREE = re.compile(r"\b(?:free|available|open slot|frei|verfügbar|libres?|disponibles?)\b", re.I)
 _CLOCK = re.compile(r"\b\d{1,2}(?::\d\d| ?[ap]m\b| ?Uhr\b| ?h\d*\b)", re.I)
 
+_FAVOUR = re.compile(  # a price without a number: free, or less than usual
+    r"\bfree of charge|\bfor free\b|\bon the house\b|\bon us\b|\bcomplimentary\b|"
+    r"\bno (?:extra )?(?:charge|cost)\b|\bwaiv\w+|\bdiscount\w*|\bhalf[ -](?:the )?price|\bhalf off\b|\bpay (?:only )?half\b|%|\bper ?cent\b|"
+    r"\bgratis\b|\bkosten(?:los|frei)\w*|\bumsonst\b|\bgeschenkt\b|\brabatt\w*|\bnachlass\b|\bprozent\b|\bhalbe\w* preis|\bzur hälfte\b|"
+    r"\bgratuit\w*|\bofferte?s?\b|\bremise\b|\bpour cent\b|\bmoitié prix\b", re.I)
+_JUST_FREE = re.compile(r"\b(?:is|are|be|it['’]s|that['’]s|completely|totally|entirely) free\b", re.I)  # may also be about a time
+_CANCELLING = re.compile(r"\bcancel\w*|\bstorn\w*|\babsag\w*|\babgesagt|\bannul\w*", re.I)
+_NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
+
+
+def _sentences(text: str) -> list[str]:
+    return [x for x in re.split(r"(?<=[.!?])\s+|\n", text) if x]
+
+
+def _is_favour(sentence: str) -> bool:
+    return bool(_FAVOUR.search(sentence) or _JUST_FREE.search(sentence) and not _CLOCK.search(sentence))
+
 
 def calls_a_time_free(text: str) -> bool:
-    return any(_CLAIMS_FREE.search(x) and _CLOCK.search(x) for x in re.split(r"(?<=[.!?])\s+|\n", text))
+    return any(_CLAIMS_FREE.search(x) and _CLOCK.search(x) for x in _sentences(text))
 
 
 class Move(BaseModel):
@@ -243,6 +260,8 @@ class _Desk:
         if not details["name"] or not (details["email"] or details["phone"]):
             return "a booking needs a name and an email address or phone number. Ask the visitor."
         if self.checks:
+            if not _NAME.fullmatch(details["name"]):
+                return "that is not a name. Ask the visitor for their name only."
             for key in ("name", "email", "phone"):
                 if details[key] and details[key] != self.s.contact.get(key) and not self._said(details[key], key):
                     return f"the visitor never wrote the {key} \"{details[key]}\"."
@@ -288,6 +307,8 @@ class _Desk:
             amount = _number(m[1] or m[2])
             if amount not in prices and not self._turned_down(amount, text, prices):
                 return f"the price {m[0].strip()} is not in the company information. Hand over if you do not know it."
+        if not self._favours_are_real(text, move.sources):
+            return "nothing in the company information makes this free or cheaper. Give the listed price, or hand over."
         allowed = _numbers(known) | _sums(company) | _numbers(self.said)
         plain = re.sub(r"(?m)^\s*\d[.)]\s", "", text)
         for number in _NUMBER.findall(_split_dates(plain)):
@@ -300,6 +321,13 @@ class _Desk:
             return "nothing has been booked, changed or cancelled yet. Use the move for it, or say what is still missing."
         return None
 
+    def _favours_are_real(self, text: str, sources: list[str]) -> bool:
+        """'Free' and 'half price' hold no amount, so they need a source that says so. Free cancelling does not make a repair free."""
+        cited = {**{f"F{f['id']}": f"{f['title']}: {f['text']}" for f in self.s.facts}, **{f"S{x['id']}": f"{x['price']} {x['details']}" for x in self.s.services}}
+        backing = [cited[key] for key in sources if _is_favour(cited.get(key, ""))]
+        return all(any(_CANCELLING.search(sentence) or not _CANCELLING.search(source) for source in backing)
+                   for sentence in _sentences(text) if _is_favour(sentence) and not _NOT.search(sentence))
+
     def _turned_down(self, amount: str, text: str, prices: set[str]) -> bool:
         """'It is not 59 €, it costs 79 €' may repeat the visitor's price, next to a real one."""
         named = [_number(m[1] or m[2]) for m in _MONEY.finditer(text)]
@@ -308,7 +336,7 @@ class _Desk:
 
     def settle(self, move: Move, d: Decision) -> Decision:
         d.move, d.reason, d.looked_up = move.move, (move.reason or "").strip(), bool(self.shown)
-        d.contact = {k: v for k, v in self.details(move).items() if v and v != self.s.contact.get(k) and self._said(v, k)}
+        d.contact = {k: v for k, v in self.details(move).items() if v and v != self.s.contact.get(k) and self._said(v, k) and (k != "name" or _NAME.fullmatch(v))}
         if move.move == "reply":
             d.text = re.sub(r"\*\*(.+?)\*\*", r"\1", move.reply or "").strip()
             d.sources = move.sources if move.states_company_facts else []
