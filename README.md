@@ -40,14 +40,16 @@ These checks catch wrong numbers, times, links and bookings. They cannot catch e
 | Claude Haiku 5.5 | off | 39 of 40 | $0.0010 |
 | Mistral 5 Flash | on | 40 of 40 | $0.0007 |
 | Mistral 5 Flash | off | 40 of 40 | $0.0007 |
+| Mistral 5 Nano | on | 40 of 40 | $0.0004 |
+| GPT-OSS 120B | on | 36 of 40 | $0.0005 |
 
 Read this with care:
 
-- **These 40 customers are too easy to tell the four apart.** The one miss is a false alarm of the judge, which took opening hours for a free appointment. This run does not show that the checks help.
+- **These 40 customers are too easy to tell the first five rows apart.** The one miss among them is a false alarm of the judge, which took opening hours for a free appointment. This run does not show that the checks help.
 - In the round before, the models without checks called a time free three times without looking at the calendar. In the same round, with checks on, Mistral missed three: one cut-off answer, one check that was too strict, and one e-scooter booked as an e-bike because the customer did not say so.
 - The agent, checks and judge were improved between rounds on these same customers, so expect lower numbers on new ones.
 - The customers are made up, by the author of the agent. No real company has used it yet.
-- Each row is one run. Two conversations in the last row were repeated because the provider refused them for speed.
+- Each row is one run. Two conversations in the fourth row were repeated because the provider refused them for speed. The Nano row was run in three parts. GPT-OSS answered some English customers in German; its transcripts were not kept.
 
 `python -m evals.run` repeats it. Transcripts are in [evals/results](evals/results).
 
@@ -81,7 +83,7 @@ Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies
 
 `TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
 
-To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET` and `TRESEN_DEMOS_PER_DAY`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else through Vercel's AI Gateway, which needs paid credit for the tested models. Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
+To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET` and `TRESEN_DEMOS_PER_DAY`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else Mistral 5 Nano through Vercel's AI Gateway, which its free plan allows. Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
 
 ## Not there yet
 

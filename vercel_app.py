@@ -14,6 +14,7 @@ env.setdefault("TRESEN_URL", "https://" + host)
 own_key = bool(env.get("TRESEN_MODEL_KEY"))  # OpenRouter, unless TRESEN_MODEL_URL says otherwise
 if not own_key:
     env["TRESEN_MODEL_URL"] = "https://ai-gateway.vercel.sh/v1"
+    env.setdefault("TRESEN_MODEL", "mistral/mistral-5-nano")  # passes the evals and is open to Vercel's free plan
 
 app: FastAPI = create_app(Database(with_own_role(env["DATABASE_URL"], secret)), work=False, inline=True)
 

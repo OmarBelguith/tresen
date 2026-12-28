@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 
 # USD per million tokens (input, output). Used for reservations, and for cost when a provider reports none.
 PRICES = {"anthropic/claude-haiku-5.5": (0.10, 0.50), "openai/gpt-6-luna": (0.10, 0.50),
-          "mistralai/mistral-5-flash": (0.105, 0.30), "anthropic/claude-sonnet-5.6": (2.0, 10.0)}
+          "mistralai/mistral-5-flash": (0.105, 0.30), "anthropic/claude-sonnet-5.6": (2.0, 10.0),
+          "mistralai/mistral-5-nano": (0.0525, 0.15), "mistral/mistral-5-nano": (0.105, 0.30), "openai/gpt-oss-120b": (0.35, 0.75)}
 UNLISTED_PRICE = (10.0, 50.0)  # a model without a price is treated as expensive, never as free
 MAX_OUTPUT_TOKENS = 1500
 IMAGE_TOKENS = 3000
