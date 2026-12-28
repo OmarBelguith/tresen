@@ -286,3 +286,16 @@ def test_the_same_service_twice_needs_a_second_look(db, desk, shop, script, serv
     desk.answer(shop, number)
     assert len(stopped(db, shop)) == 1
     assert [b["status"] for b in rows(db, shop, d.bookings)[-2:]] == ["booked", "booked"]
+
+
+def test_its_own_time_is_only_free_for_the_booking_that_moves(db, desk, shop, script, services):
+    inspection = services["Standard inspection"]
+    script.plan({"move": "book", "service_id": inspection, "start": "2027-01-12T10:00", **NAME})
+    number = ask(desk, shop, "Inspection Tuesday at 10. Jule Brandt, jule@mail.example")
+    look = {"move": "look_up_times", "service_id": inspection, "from_date": "2027-01-12", "to_date": "2027-01-12"}
+    script.plan(look, {**look, "booking_id": rows(db, shop, d.bookings)[-1]["id"]}, {"reply": "Which one suits you?"})
+    desk.visitor_writes(shop, number, "Which other times are there on Tuesday?")
+    desk.answer(shop, number)
+    for_another, for_moving = (script.asked[-1][at]["content"] for at in (-3, -1))
+    assert "10:00" not in for_another and "10:30" not in for_another
+    assert "10:00" in for_moving and "10:30" in for_moving

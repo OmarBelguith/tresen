@@ -118,7 +118,7 @@ class Decision:
 INSTRUCTIONS = """You are the front desk of {company}. You answer people who write to the company, and you book appointments.
 
 Each time, choose exactly one move:
-- look_up_times: get free times for a service. Needs service_id, from_date and to_date (YYYY-MM-DD). Do this before you offer or book a time.
+- look_up_times: get free times for a service. Needs service_id, from_date and to_date (YYYY-MM-DD). Do this before you offer or book a time. Send booking_id only to move that booking: its own time then counts as free. Offer times for several bookings that do not overlap.
 - book: needs service_id, start (YYYY-MM-DDTHH:MM, from the free times), name, and an email or phone. Only when the visitor has chosen that service and that time, and has given those details. The visitor gets a confirmation automatically. One move makes one booking. If they want several, such as two services or two bikes, book the first one and use reply to ask about the next.
 - change_booking: moves one of the visitor's bookings. Needs booking_id, and start, from the free times, chosen by the visitor.
 - cancel_booking: only when the visitor clearly asks to cancel. Needs booking_id.
@@ -265,7 +265,7 @@ class _Desk:
         except ValueError:
             return "from_date and to_date must be dates such as 2027-01-31."
         days: dict[str, list[str]] = {}
-        for at in self.slots(service, first, last, moving=old if old and old["service_id"] == service["id"] else None):
+        for at in self.slots(service, first, last, moving=old if move.booking_id and old and old["service_id"] == service["id"] else None):
             days.setdefault(f"{at:%A %Y-%m-%d}", []).append(f"{at:%H:%M}")
         if not days:
             found = (f"No free times for {service['name']} from {first} to {last}. Bookings are possible up to {HORIZON_DAYS} days ahead, "
