@@ -299,3 +299,26 @@ def test_its_own_time_is_only_free_for_the_booking_that_moves(db, desk, shop, sc
     for_another, for_moving = (script.asked[-1][at]["content"] for at in (-3, -1))
     assert "10:00" not in for_another and "10:30" not in for_another
     assert "10:00" in for_moving and "10:30" in for_moving
+
+
+def test_it_may_say_when_an_appointment_ends(db, desk, shop, script, services):
+    look = {"move": "look_up_times", "service_id": services["Bike fitting"], "from_date": "2027-01-12", "to_date": "2027-01-12"}
+    script.plan(look, {"reply": "The fitting at 10:30 runs until 12:45."}, {"reply": "I can move it to 12:30."}, {"reply": "The fitting is possible from 10:30 to 12:30, or 11:00–13:00."})
+    ask(desk, shop, "A fitting on Tuesday?")
+    assert last(db, shop)["text"].endswith("11:00–13:00.") and len(stopped(db, shop)) == 2
+
+
+def test_visitors_never_see_ids(db, desk, shop, script):
+    script.plan({"reply": "It costs 79 € (S1), see you then (booking 17).", "states_company_facts": True, "sources": ["S1"]})
+    ask(desk, shop, "Price? My booking is 17.")
+    assert last(db, shop)["text"] == "It costs 79 €, see you then."
+
+
+@pytest.mark.parametrize("second", ["The bike fitting is still open. Does 11:00 suit you?", None])
+def test_a_second_wish_is_not_left_unmentioned(db, desk, shop, script, services, second):
+    book = {"move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME}
+    script.plan(book, {**book, "reply": second})
+    ask(desk, shop, "A standard inspection at 10 and a bike fitting at 11:00 on Tuesday. Jule Brandt, jule@mail.example")
+    assert "This chat also mentions Bike fitting" in script.asked[-1][-1]["content"]
+    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith(second or "just write here.")
+    assert stopped(db, shop) == []
