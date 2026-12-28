@@ -24,7 +24,8 @@ The model proposes one move at a time, and ordinary code checks it before anythi
 | book a time that is taken or closed | the calendar is checked again, under a lock, when the booking is written |
 | make up a visitor's email or name | the value must appear in what the visitor wrote |
 | say "you're booked" without a booking | confirmations are written by code, after the booking |
-| touch someone else's appointment | a conversation can only reach its own booking |
+| touch someone else's appointment | a conversation can only reach its own bookings |
+| add up prices wrongly | the model lists quantities and prices, code does the arithmetic |
 
 After three objections a person gets the conversation. What the checks stopped is shown next to the answer.
 
@@ -47,6 +48,7 @@ Read this with care:
 
 - **These 40 customers are too easy to tell the first five rows apart.** The one miss among them is a false alarm of the judge, which took opening hours for a free appointment. This run does not show that the checks help.
 - In the round before, the models without checks called a time free three times without looking at the calendar. In the same round, with checks on, Mistral missed three: one cut-off answer, one check that was too strict, and one e-scooter booked as an e-bike because the customer did not say so.
+- These runs are older than three changes: totals worked out by code, answering the known part of a question before a handover, and several bookings in one chat. The table has not been measured again since.
 - The agent, checks and judge were improved between rounds on these same customers, so expect lower numbers on new ones.
 - The customers are made up, by the author of the agent. No real company has used it yet.
 - Each row is one run. Two conversations in the fourth row were repeated because the provider refused them for speed. The Nano row was run in three parts. GPT-OSS answered some English customers in German; its transcripts were not kept.

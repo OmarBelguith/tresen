@@ -105,6 +105,8 @@ class Desk:
             try:
                 with self.db.company(company_id) as t:
                     t.lock()
+                    if decision.move == "hand_over" and decision.text and t.profile()["mode"] != "live":  # nothing goes out unapproved
+                        decision.reason, decision.text = f"{decision.reason} Suggested answer to the part it knows: {decision.text}".strip(), ""
                     conversation = t.one(d.conversations, conversation_id)
                     t.change(d.conversations, conversation_id, cost_usd=conversation["cost_usd"] + decision.cost_usd)
                     newest = t.rows(d.messages, d.messages.c.conversation_id == conversation_id, order=[d.messages.c.id.desc()], limit=1)[0]
@@ -125,17 +127,20 @@ class Desk:
         company = t.profile()
         zone = ZoneInfo(company["timezone"])
         messages = t.rows(d.messages, d.messages.c.conversation_id == conversation["id"], d.messages.c.author != "draft")
-        booking = self._upcoming(t, conversation["id"])
-        if booking:
-            start, end = parse(booking["start"]), parse(booking["end"])
-            booking = {**booking, "from": start, "until": end, "local": start.astimezone(zone)}
-        return Situation(company, t.rows(d.services), t.rows(d.facts), t.one(d.contacts, conversation["contact_id"]), messages, booking,
+        bookings = [{**b, "from": parse(b["start"]), "until": parse(b["end"]), "local": parse(b["start"]).astimezone(zone)} for b in self._upcoming(t, conversation["id"])]
+        return Situation(company, t.rows(d.services), t.rows(d.facts), t.one(d.contacts, conversation["contact_id"]), messages, bookings,
                          self._busy(t), self.clock().astimezone(zone)), messages[-1]["id"] if messages else 0
 
-    def _upcoming(self, t: Company, conversation_id: int) -> dict | None:
-        found = t.rows(d.bookings, d.bookings.c.conversation_id == conversation_id, d.bookings.c.status == "booked",
-                       d.bookings.c.start > iso(self.clock()))
-        return found[-1] if found else None
+    def _upcoming(self, t: Company, conversation_id: int) -> list[dict]:
+        return t.rows(d.bookings, d.bookings.c.conversation_id == conversation_id, d.bookings.c.status == "booked",
+                      d.bookings.c.start > iso(self.clock()))
+
+    def _meant(self, t: Company, conversation_id: int, x: Decision) -> dict:
+        """The booking to change or cancel, as it is now."""
+        found = [b for b in self._upcoming(t, conversation_id) if x.booking_id in (None, b["id"])]
+        if not found:
+            raise Refused("The booking no longer exists.")
+        return found[-1]
 
     def _busy(self, t: Company, without: int | None = None) -> list[tuple[datetime, datetime]]:
         rows = t.rows(d.bookings, d.bookings.c.status == "booked", d.bookings.c.end > iso(self.clock()))
@@ -145,13 +150,11 @@ class Desk:
         if x.move == "reply":
             return x.text
         name, service, start = self._names(t, conversation, x)
-        return text(name, x.language, service=service, when=when(start, x.language))
+        return " ".join(filter(None, [text(name, x.language, service=service, when=when(start, x.language)), x.text]))
 
     def _names(self, t: Company, conversation: dict, x: Decision) -> tuple[str, str, datetime]:
         zone = ZoneInfo(t.profile()["timezone"])
-        booking = self._upcoming(t, conversation["id"])
-        if x.move != "book" and booking is None:
-            raise Refused("The booking no longer exists.")
+        booking = self._meant(t, conversation["id"], x) if x.move != "book" else None
         if x.move == "cancel_booking":
             return "cancelled", booking["service"], parse(booking["start"]).astimezone(zone)
         service = t.one(d.services, x.service_id)["name"] if x.move == "book" else booking["service"]
@@ -164,7 +167,7 @@ class Desk:
             t.change(d.contacts, conversation["contact_id"], **x.contact)
         contact = t.one(d.contacts, conversation["contact_id"])
         if x.move == "hand_over":
-            words = text("handover", x.language)
+            words = f"{x.text}\n\n{text('handover_rest', x.language)}" if x.text else text("handover", x.language)
             if not contact["email"] and not contact["phone"]:
                 words += text("leave_contact", x.language)
             t.change(d.conversations, number, status="waiting", reason=x.reason or "The agent asked for a person.", language=x.language)
@@ -174,8 +177,9 @@ class Desk:
             if x.move in ("book", "change_booking"):
                 self._put_in_calendar(t, conversation, x, actor)
             elif x.move == "cancel_booking":
-                t.change(d.bookings, self._upcoming(t, number)["id"], status="cancelled")
-                t.change(d.contacts, contact["id"], stage="talking")
+                t.change(d.bookings, self._meant(t, number, x)["id"], status="cancelled")
+                if not self._upcoming(t, number):
+                    t.change(d.contacts, contact["id"], stage="talking")
             elif contact["stage"] == "new":
                 t.change(d.contacts, contact["id"], stage="talking")
         t.note(actor, x.move, conversation=number, reason=x.reason, sources=x.sources, objections=x.objections)
@@ -183,7 +187,7 @@ class Desk:
         self._say(t, conversation, "agent", words, detail, mail=x.move in ("book", "change_booking", "cancel_booking"))
 
     def _put_in_calendar(self, t: Company, conversation: dict, x: Decision, actor: str) -> None:
-        old = self._upcoming(t, conversation["id"]) if x.move == "change_booking" else None
+        old = self._meant(t, conversation["id"], x) if x.move == "change_booking" else None
         service = t.one(d.services, x.service_id)
         self.check_free(t, service["minutes"], x.start, without=old["id"] if old else None)
         times = {"start": iso(x.start), "end": iso(x.start + timedelta(minutes=service["minutes"]))}
