@@ -11,16 +11,21 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Settings, type Teammate, useDesk, useMine } from "@/lib/api";
+import { language, money, type Text, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-const DAYS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
-const SECTIONS: [string, string, LucideIcon][] = [
+const DAYS: Record<string, Text> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+const SECTIONS: [string, Text, LucideIcon][] = [
   ["agent", "Agent", BotIcon], ["company", "Company", BuildingIcon], ["services", "Services", WrenchIcon], ["answers", "Answers", BookOpenIcon],
   ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["privacy", "Privacy", ShieldCheckIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
 ];
 const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "cap_usd", "services", "facts", "language", "privacy_url", "keep_days"] as const;
 /** The part a person can change, and with it the test for unsaved changes. */
 const picked = (s: Settings) => Object.fromEntries(SAVED.map((k) => [k, s[k]]));
+
+/** Closed days are stored as 2027-01-31. A German reads and writes 31.01.2027, and both are understood. */
+const shownDay = (d: string) => (language() === "de" ? d.replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3.$2.$1") : d);
+const readDay = (d: string) => d.trim().replace(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, (_, day, month, year) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
 
 export function Setup() {
   const { company } = useDesk(), mine = useMine(), client = useQueryClient();
@@ -29,7 +34,7 @@ export function Setup() {
   useEffect(() => { if (settings.data && !s) setS(settings.data); }, [settings.data, s]);
   const save = useChange(() => mine("/settings", "PUT", picked(s!)).then(async () => { // new entries have an id now
     const fresh = await mine<Settings>("/settings");
-    client.setQueryData(["settings", company.id], fresh); setS(fresh); toast.success("Saved");
+    client.setQueryData(["settings", company.id], fresh); setS(fresh); toast.success(t("Saved"));
   }));
   const [asking, setAsking] = useState(false);
   const changed = !!s && !!settings.data && JSON.stringify(picked(s)) !== JSON.stringify(picked(settings.data));
@@ -49,94 +54,94 @@ export function Setup() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-2 border-b px-4 py-2.5">
-        <h1 className="text-base font-semibold tracking-tight">Front desk</h1>
-        {changed && <span className="rounded-full bg-ask px-2 py-0.5 text-xs font-medium text-ask-foreground max-sm:hidden">Not saved yet</span>}
+        <h1 className="text-base font-semibold tracking-tight">{t("Front desk")}</h1>
+        {changed && <span className="rounded-full bg-ask px-2 py-0.5 text-xs font-medium text-ask-foreground max-sm:hidden">{t("Not saved yet")}</span>}
         <div className="ml-auto flex gap-2">
-          <Button asChild variant="outline" size="sm"><a href={`/chat/${s.slug}`} target="_blank" rel="noreferrer"><ExternalLinkIcon />Try the chat</a></Button>
-          {company.role === "owner" && <Button form="setup" size="sm" disabled={!changed || save.isPending}>Save</Button>}
+          <Button asChild variant="outline" size="sm"><a href={`/chat/${s.slug}`} target="_blank" rel="noreferrer"><ExternalLinkIcon />{t("Try the chat")}</a></Button>
+          {company.role === "owner" && <Button form="setup" size="sm" disabled={!changed || save.isPending}>{t("Save")}</Button>}
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Sections" className="hidden w-48 shrink-0 space-y-0.5 border-r p-3 lg:block">
-          {SECTIONS.map(([key, label, Icon]) => <button key={key} type="button" onClick={() => jump(key)} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Icon className="size-4" />{label}</button>)}
+        <nav aria-label={t("Sections")} className="hidden w-48 shrink-0 space-y-0.5 border-r p-3 lg:block">
+          {SECTIONS.map(([key, label, Icon]) => <button key={key} type="button" onClick={() => jump(key)} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Icon className="size-4" />{t(label)}</button>)}
         </nav>
         <div className="thin-scroll min-w-0 flex-1 overflow-y-auto bg-canvas/50">
           <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
           <form id="setup" onSubmit={(e) => { e.preventDefault(); if (erasesMore) setAsking(true); else save.mutate(); }}><fieldset disabled={company.role !== "owner"} className="space-y-4">
-            {!s.mail_ready && <p className="flex gap-2.5 rounded-xl bg-ask px-4 py-3 text-ask-foreground"><MailWarningIcon className="mt-0.5 size-4 shrink-0" />No mail server is connected, so confirmations and follow-ups are not emailed.{s.unsent_mails ? ` ${s.unsent_mails} were not sent.` : ""}</p>}
+            {!s.mail_ready && <p className="flex gap-2.5 rounded-xl bg-ask px-4 py-3 text-ask-foreground"><MailWarningIcon className="mt-0.5 size-4 shrink-0" />{t("No mail server is connected, so confirmations and follow-ups are not emailed.")}{s.unsent_mails ? ` ${t("{n} were not sent.", { n: s.unsent_mails })}` : ""}</p>}
 
-            <Section id="agent" title="What may the agent do?">
-              <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="What may the agent do?">
-                <Choice icon={PowerOffIcon} title="Off" on={s.mode === "off"} pick={() => set({ mode: "off" })}>The agent does nothing. Every message goes straight to your team.</Choice>
-                <Choice icon={PenLineIcon} title="Draft" on={s.mode === "draft"} pick={() => set({ mode: "draft" })}>The agent prepares every answer and booking. Your team approves each one.</Choice>
-                <Choice icon={ZapIcon} title="Live" on={s.mode === "live"} pick={() => set({ mode: "live" })}>The agent answers and books by itself. It hands over when it is unsure.</Choice>
+            <Section id="agent" title={t("What may the agent do?")}>
+              <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label={t("What may the agent do?")}>
+                <Choice icon={PowerOffIcon} title={t("Off")} on={s.mode === "off"} pick={() => set({ mode: "off" })}>{t("The agent does nothing. Every message goes straight to your team.")}</Choice>
+                <Choice icon={PenLineIcon} title={t("Draft")} on={s.mode === "draft"} pick={() => set({ mode: "draft" })}>{t("The agent prepares every answer and booking. Your team approves each one.")}</Choice>
+                <Choice icon={ZapIcon} title={t("Live")} on={s.mode === "live"} pick={() => set({ mode: "live" })}>{t("The agent answers and books by itself. It hands over when it is unsure.")}</Choice>
               </div>
             </Section>
 
-            <Section id="company" title="Company">
-              <Field label="Name"><Input required maxLength={120} value={s.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-              <Field label="About" hint="What you do, where you are, how to reach you."><Textarea rows={3} maxLength={1000} value={s.about} onChange={(e) => set({ about: e.target.value })} /></Field>
-              <Field label="Language of the chat window" hint="The agent answers in the language a customer writes in.">
+            <Section id="company" title={t("Company")}>
+              <Field label={t("Name")}><Input required maxLength={120} value={s.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+              <Field label={t("About")} hint={t("What you do, where you are, how to reach you.")}><Textarea rows={3} maxLength={1000} value={s.about} onChange={(e) => set({ about: e.target.value })} /></Field>
+              <Field label={t("Language of the chat window")} hint={t("The agent answers in the language a customer writes in.")}>
                 <Select value={s.language} onValueChange={(language: Settings["language"]) => set({ language })}><SelectTrigger className="w-full sm:w-56"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="en">English</SelectItem><SelectItem value="de">Deutsch</SelectItem><SelectItem value="fr">Français</SelectItem></SelectContent></Select>
               </Field>
             </Section>
 
-            <Section id="services" title="Services" text="What people can book.">
-              <Rows items={s.services} onChange={(services) => set({ services })} blank={{ name: "", minutes: 30, price: "", details: "" }} add="Add service" name={(x) => x.name}
+            <Section id="services" title={t("Services")} text={t("What people can book.")}>
+              <Rows items={s.services} onChange={(services) => set({ services })} blank={{ name: "", minutes: 30, price: "", details: "" }} add={t("Add service")} name={(x) => x.name}
                 draw={(x, change) => (
                   <div className="grid gap-2 sm:grid-cols-[1fr_6.5rem_9rem]">
-                    <Input aria-label="Service" placeholder="Service" required value={x.name} onChange={(e) => change({ name: e.target.value })} className="font-medium" />
-                    <Unit unit="min"><Input aria-label="Minutes" type="number" min={5} max={600} required value={x.minutes} onChange={(e) => change({ minutes: Number(e.target.value) })} /></Unit>
-                    <Input aria-label="Price" placeholder="Price" value={x.price} onChange={(e) => change({ price: e.target.value })} />
-                    <Input aria-label="Details" placeholder="Details, for example what is included" value={x.details} onChange={(e) => change({ details: e.target.value })} className="sm:col-span-3" />
+                    <Input aria-label={t("Service")} placeholder={t("Service")} required value={x.name} onChange={(e) => change({ name: e.target.value })} className="font-medium" />
+                    <Unit unit={t("min")}><Input aria-label={t("Minutes")} type="number" min={5} max={600} required value={x.minutes} onChange={(e) => change({ minutes: Number(e.target.value) })} /></Unit>
+                    <Input aria-label={t("Price")} placeholder={t("Price")} value={x.price} onChange={(e) => change({ price: e.target.value })} />
+                    <Input aria-label={t("Details")} placeholder={t("Details, for example what is included")} value={x.details} onChange={(e) => change({ details: e.target.value })} className="sm:col-span-3" />
                   </div>
                 )} />
             </Section>
 
-            <Section id="answers" title="What the agent knows" text="It answers only from here. Anything else goes to your team.">
-              <Rows items={s.facts} onChange={(facts) => set({ facts })} blank={{ title: "", text: "" }} add="Add answer" name={(x) => x.title}
+            <Section id="answers" title={t("What the agent knows")} text={t("It answers only from here. Anything else goes to your team.")}>
+              <Rows items={s.facts} onChange={(facts) => set({ facts })} blank={{ title: "", text: "" }} add={t("Add answer")} name={(x) => x.title}
                 draw={(x, change) => (
                   <div className="grid gap-2">
-                    <Input aria-label="Topic" placeholder="Topic" required value={x.title} onChange={(e) => change({ title: e.target.value })} className="font-medium" />
-                    <Textarea aria-label="Answer" placeholder="Answer" required value={x.text} onChange={(e) => change({ text: e.target.value })} className="min-h-10" />
+                    <Input aria-label={t("Topic")} placeholder={t("Topic")} required value={x.title} onChange={(e) => change({ title: e.target.value })} className="font-medium" />
+                    <Textarea aria-label={t("Answer")} placeholder={t("Answer")} required value={x.text} onChange={(e) => change({ text: e.target.value })} className="min-h-10" />
                   </div>
                 )} />
             </Section>
 
-            <Section id="hours" title="Opening hours" text="Leave a day empty when you are closed.">
+            <Section id="hours" title={t("Opening hours")} text={t("Leave a day empty when you are closed.")}>
               <div className="divide-y rounded-lg border">
-                {Object.entries(DAYS).map(([key, label]) => <Hours key={key} label={label} spans={s.hours[key] || []} onChange={(spans) => set({ hours: { ...s.hours, [key]: spans } })} />)}
+                {Object.entries(DAYS).map(([key, label]) => <Hours key={key} label={t(label)} spans={s.hours[key] || []} onChange={(spans) => set({ hours: { ...s.hours, [key]: spans } })} />)}
               </div>
-              <Field label="Closed days" hint="Holidays and time off, for example 2027-01-01, 2027-04-02."><Typed value={s.closed} show={(x) => x.join(", ")} read={(t) => t.split(",").map((x) => x.trim()).filter(Boolean)} onChange={(closed) => set({ closed })} /></Field>
+              <Field label={t("Closed days")} hint={t("Holidays and time off, for example 2027-01-01, 2027-04-02.")}><Typed value={s.closed} show={(x) => x.map(shownDay).join(", ")} read={(x) => x.split(",").map(readDay).filter(Boolean)} onChange={(closed) => set({ closed })} /></Field>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Time zone"><Input required value={s.timezone} onChange={(e) => set({ timezone: e.target.value })} /></Field>
-                <Field label="Appointments at once"><Input type="number" min={1} max={50} required value={s.parallel} onChange={(e) => set({ parallel: Number(e.target.value) })} /></Field>
-                <Field label="Shortest notice"><Unit unit="hours"><Input type="number" min={0} max={720} required value={s.notice_hours} onChange={(e) => set({ notice_hours: Number(e.target.value) })} /></Unit></Field>
+                <Field label={t("Time zone")}><Input required value={s.timezone} onChange={(e) => set({ timezone: e.target.value })} /></Field>
+                <Field label={t("Appointments at once")}><Input type="number" min={1} max={50} required value={s.parallel} onChange={(e) => set({ parallel: Number(e.target.value) })} /></Field>
+                <Field label={t("Shortest notice")}><Unit unit={t("hours")}><Input type="number" min={0} max={720} required value={s.notice_hours} onChange={(e) => set({ notice_hours: Number(e.target.value) })} /></Unit></Field>
               </div>
             </Section>
 
-            <Section id="limits" title="Limits">
+            <Section id="limits" title={t("Limits")}>
               <div className="space-y-2 rounded-lg border p-3">
-                <p className="flex justify-between"><span className="font-medium">AI cost this month</span><span className="tabular-nums">${s.spent_usd.toFixed(3)} <span className="text-muted-foreground">of ${s.cap_usd}</span></span></p>
+                <p className="flex justify-between"><span className="font-medium">{t("AI cost this month")}</span><span className="tabular-nums">{money(s.spent_usd, 3)} <span className="text-muted-foreground">{t("of {amount}", { amount: money(s.cap_usd) })}</span></span></p>
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted"><i style={{ width: `${used}%` }} className={cn("block h-full rounded-full", used > 80 ? "bg-ask-solid" : "bg-primary")} /></div>
-                <p className="text-xs text-muted-foreground">When it runs out, your team gets the messages.</p>
+                <p className="text-xs text-muted-foreground">{t("When it runs out, your team gets the messages.")}</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Monthly AI budget"><Unit unit="USD"><Input type="number" min={0} step="any" required value={s.cap_usd} onChange={(e) => set({ cap_usd: Number(e.target.value) })} /></Unit></Field>
-                <Field label="Follow up after silence" hint="One email to people who asked but did not book. 0 turns it off."><Unit unit="hours"><Input type="number" min={0} max={720} required value={s.followup_hours} onChange={(e) => set({ followup_hours: Number(e.target.value) })} /></Unit></Field>
+                <Field label={t("Monthly AI budget")}><Unit unit="USD"><Input type="number" min={0} step="any" required value={s.cap_usd} onChange={(e) => set({ cap_usd: Number(e.target.value) })} /></Unit></Field>
+                <Field label={t("Follow up after silence")} hint={t("One email to people who asked but did not book. 0 turns it off.")}><Unit unit={t("hours")}><Input type="number" min={0} max={720} required value={s.followup_hours} onChange={(e) => set({ followup_hours: Number(e.target.value) })} /></Unit></Field>
               </div>
             </Section>
 
-            <Section id="privacy" title="Privacy" text="Visitors always see that an AI answers first.">
-              <Field label="Link to your privacy policy" hint={s.privacy_url ? "Shown at the top of the chat." : "Add it before you put the chat on your website."}><Input type="url" pattern="https?://\S+" placeholder="https://" maxLength={500} value={s.privacy_url} onChange={(e) => set({ privacy_url: e.target.value.trim() })} /></Field>
-              <Field label="Erase people after" hint="Counted from their last message or appointment. Everything about them is erased for good. 0 keeps them until you erase them."><Unit unit="days"><Input type="number" min={0} max={3650} required value={s.keep_days} onChange={(e) => set({ keep_days: Number(e.target.value) })} /></Unit></Field>
+            <Section id="privacy" title={t("Privacy")} text={t("Visitors always see that an AI answers first.")}>
+              <Field label={t("Link to your privacy policy")} hint={s.privacy_url ? t("Shown at the top of the chat.") : t("Add it before you put the chat on your website.")}><Input type="url" pattern="https?://\S+" placeholder="https://" maxLength={500} value={s.privacy_url} onChange={(e) => set({ privacy_url: e.target.value.trim() })} /></Field>
+              <Field label={t("Erase people after")} hint={t("Counted from their last message or appointment. Everything about them is erased for good. 0 keeps them until you erase them.")}><Unit unit={t("days")}><Input type="number" min={0} max={3650} required value={s.keep_days} onChange={(e) => set({ keep_days: Number(e.target.value) })} /></Unit></Field>
             </Section>
           </fieldset></form>
           <Website s={s} /><Team /><Password />
           <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent>
-            <AlertDialogHeader><AlertDialogTitle>Erase people after {s.keep_days} days?</AlertDialogTitle><AlertDialogDescription>Everyone without a message or appointment in the last {s.keep_days} days is erased within the hour, and later ones as they reach that age. This cannot be undone.</AlertDialogDescription></AlertDialogHeader>
-            <AlertDialogFooter><AlertDialogCancel>Back</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => save.mutate()}>Save and erase</AlertDialogAction></AlertDialogFooter>
+            <AlertDialogHeader><AlertDialogTitle>{t("Erase people after {n} days?", { n: s.keep_days })}</AlertDialogTitle><AlertDialogDescription>{t("Everyone without a message or appointment in the last {n} days is erased within the hour, and later ones as they reach that age. This cannot be undone.", { n: s.keep_days })}</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>{t("Back")}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => save.mutate()}>{t("Save and erase")}</AlertDialogAction></AlertDialogFooter>
           </AlertDialogContent></AlertDialog>
           </div>
         </div>
@@ -175,7 +180,7 @@ function Rows<T extends { id?: number }>({ items, onChange, blank, add, draw, na
       {items.map((x, i) => (
         <div key={x.id ?? `new-${i}`} className="flex items-start gap-1.5 rounded-lg border bg-muted/50 p-2.5">
           <div className="min-w-0 flex-1 [&_input]:bg-background [&_textarea]:bg-background">{draw(x, (part) => onChange(items.map((y, j) => (j === i ? { ...y, ...part } : y))))}</div>
-          <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label={`Remove ${name(x) || "entry"}`} onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
+          <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label={t("Remove {name}", { name: name(x) || t("entry") })} onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
         </div>
       ))}
       <Button type="button" variant="outline" size="sm" onClick={() => onChange([...items, { ...blank }])}><PlusIcon />{add}</Button>
@@ -187,23 +192,23 @@ function Hours({ label, spans, onChange }: { label: string; spans: string[][]; o
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 py-2">
       <span className="w-24 font-medium">{label}</span>
-      {!spans.length && <span className="text-muted-foreground">Closed</span>}
+      {!spans.length && <span className="text-muted-foreground">{t("Closed|hours")}</span>}
       {spans.map(([from, to], i) => {
         const change = (span: string[]) => onChange(spans.map((x, j) => (j === i ? span : x)));
         return (
           <span key={i} className="flex items-center gap-1 rounded-lg border bg-background pr-1 pl-1.5 [&_input]:h-7 [&_input]:w-14 [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-1 [&_input]:text-center [&_input]:tabular-nums [&_input]:shadow-none">
-            <Clock label={`${label} from`} value={from} onChange={(t) => change([t, to])} /><span className="text-muted-foreground">to</span><Clock label={`${label} until`} value={to} onChange={(t) => change([from, t])} />
-            <button type="button" aria-label={`Remove ${from} to ${to} on ${label}`} onClick={() => onChange(spans.filter((_, j) => j !== i))} className="p-1 text-muted-foreground hover:text-destructive"><Trash2Icon className="size-3.5" /></button>
+            <Clock label={t("{day} from", { day: label })} value={from} onChange={(t) => change([t, to])} /><span className="text-muted-foreground">–</span><Clock label={t("{day} until", { day: label })} value={to} onChange={(t) => change([from, t])} />
+            <button type="button" aria-label={t("Remove {from} to {to} on {day}", { from, to, day: label })} onClick={() => onChange(spans.filter((_, j) => j !== i))} className="p-1 text-muted-foreground hover:text-destructive"><Trash2Icon className="size-3.5" /></button>
           </span>
         );
       })}
-      <Button type="button" variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground" aria-label={`Add hours on ${label}`} onClick={() => onChange([...spans, spans.length ? ["14:00", "18:00"] : ["09:00", "17:00"]])}><PlusIcon /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground" aria-label={t("Add hours on {day}", { day: label })} onClick={() => onChange([...spans, spans.length ? ["14:00", "18:00"] : ["09:00", "17:00"]])}><PlusIcon /></Button>
     </div>
   );
 }
 /** A plain text time, because the browser's own field shows am and pm on some computers. */
 const Clock = ({ label, value, onChange }: { label: string; value: string; onChange: (t: string) => void }) => (
-  <Input aria-label={label} value={value} inputMode="numeric" pattern="([01]?\d|2[0-4]):[0-5]\d" title="For example 09:00" required onChange={(e) => onChange(e.target.value)} onBlur={() => onChange(value.replace(/^(\d):/, "0$1:"))} />
+  <Input aria-label={label} value={value} inputMode="numeric" pattern="([01]?\d|2[0-4]):[0-5]\d" title={t("For example 09:00")} required onChange={(e) => onChange(e.target.value)} onBlur={() => onChange(value.replace(/^(\d):/, "0$1:"))} />
 );
 
 /** A list written as text. It keeps what was typed until the person leaves the field. */
@@ -215,9 +220,9 @@ function Typed<T>({ value, show, read, onChange, ...props }: { value: T; show: (
 function Website({ s }: { s: Settings }) {
   const snippet = `<script src="${s.url}/widget.js" data-company="${s.slug}"${{ en: "", de: ' data-label="Fragen? Chat"', fr: ' data-label="Une question ?"' }[s.language]} async></script>`;
   return (
-    <Section id="website" title="On your website" text="Paste this before the closing body tag.">
+    <Section id="website" title={t("On your website")} text={t("Paste this before the closing body tag.")}>
       <div className="flex items-center gap-2 rounded-lg bg-[oklch(0.24_0.03_264)] p-2 pl-4 text-white"><code className="thin-scroll min-w-0 flex-1 overflow-x-auto py-1.5 text-xs whitespace-nowrap">{snippet}</code>
-        <Button type="button" size="sm" variant="secondary" onClick={() => navigator.clipboard.writeText(snippet).then(() => toast.success("Copied"), () => toast.error("Please copy it by hand."))}><CopyIcon />Copy</Button></div>
+        <Button type="button" size="sm" variant="secondary" onClick={() => navigator.clipboard.writeText(snippet).then(() => toast.success(t("Copied")), () => toast.error(t("Please copy it by hand.")))}><CopyIcon />{t("Copy")}</Button></div>
     </Section>
   );
 }
@@ -230,24 +235,24 @@ function Team() {
   const reset = useChange((m: Teammate) => mine<{ password: string }>(`/team/${m.id}/password`, "POST").then(({ password }) => setSecret({ name: m.name, password })));
   const remove = useChange((m: Teammate) => mine(`/team/${m.id}`, "DELETE"));
   return (
-    <Section id="team" title="Team">
+    <Section id="team" title={t("Team")}>
       <ul className="divide-y rounded-lg border">
         {team.data?.map((m) => <li key={m.id} className="flex items-center gap-3 px-3 py-2.5"><Face of={{ ...m, phone: "" }} className="size-8 text-[11px]" /><span className="min-w-0 flex-1"><b className="block truncate font-medium">{m.name}</b>{!company.demo_until && <span className="block truncate text-xs text-muted-foreground">{m.email}</span>}</span>
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{m.role === "owner" ? "Owner" : "Staff"}</span>
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{m.role === "owner" ? t("Owner") : t("Staff")}</span>
           {company.role === "owner" && m.role !== "owner" && (
-            <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label={`More for ${m.name}`}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
+            <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label={t("More for {name}", { name: m.name })}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <Sure title={`New password for ${m.name}?`} text="The old one stops working and they are signed out everywhere." yes="Make a new password" onYes={() => reset.mutate(m)}><DropdownMenuItem onSelect={(e) => e.preventDefault()}><KeyRoundIcon />New password</DropdownMenuItem></Sure>
-                <Sure title={`Remove ${m.name}?`} text="They are signed out at once and cannot come back in." yes="Remove" onYes={() => remove.mutate(m)}><DropdownMenuItem variant="destructive" onSelect={(e) => e.preventDefault()}><Trash2Icon />Remove</DropdownMenuItem></Sure>
+                <Sure title={t("New password for {name}?", { name: m.name })} text={t("The old one stops working and they are signed out everywhere.")} yes={t("Make a new password")} onYes={() => reset.mutate(m)}><DropdownMenuItem onSelect={(e) => e.preventDefault()}><KeyRoundIcon />{t("New password")}</DropdownMenuItem></Sure>
+                <Sure title={t("Remove {name}?", { name: m.name })} text={t("They are signed out at once and cannot come back in.")} yes={t("Remove")} onYes={() => remove.mutate(m)}><DropdownMenuItem variant="destructive" onSelect={(e) => e.preventDefault()}><Trash2Icon />{t("Remove")}</DropdownMenuItem></Sure>
               </DropdownMenuContent></DropdownMenu>
           )}</li>)}
       </ul>
-      {secret && <p role="status" className="rounded-lg bg-good px-3 py-2.5 text-good-foreground">Give {secret.name} this password. It is shown only once: <code className="font-semibold select-all">{secret.password}</code></p>}
+      {secret && <p role="status" className="rounded-lg bg-good px-3 py-2.5 text-good-foreground">{t("Give {name} this password. It is shown only once:", { name: secret.name })} <code className="font-semibold select-all">{secret.password}</code></p>}
       {company.role === "owner" && !company.demo_until && (
         <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
-          <Input required maxLength={120} aria-label="Name" placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className="min-w-32 flex-1" />
-          <Input required aria-label="Email" placeholder="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className="min-w-40 flex-1" />
-          <Button variant="outline" disabled={add.isPending}><PlusIcon />Add teammate</Button>
+          <Input required maxLength={120} aria-label={t("Name")} placeholder={t("Name")} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className="min-w-32 flex-1" />
+          <Input required aria-label={t("Email")} placeholder={t("Email")} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className="min-w-40 flex-1" />
+          <Button variant="outline" disabled={add.isPending}><PlusIcon />{t("Add teammate")}</Button>
         </form>
       )}
     </Section>
@@ -256,15 +261,15 @@ function Team() {
 
 function Password() {
   const { me, company } = useDesk(), blank = { old: "", new: "" }, [f, setF] = useState(blank);
-  const change = useChange(() => api("/password", "POST", f), () => { setF(blank); toast.success("Your password is changed. Other devices are signed out."); });
+  const change = useChange(() => api("/password", "POST", f), () => { setF(blank); toast.success(t("Your password is changed. Other devices are signed out.")); });
   if (company.demo_until) return null;
   return (
-    <Section id="password" title="Your password">
+    <Section id="password" title={t("Your password")}>
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); change.mutate(); }}>
         <input type="email" autoComplete="username" value={me.email} readOnly hidden />
-        <Input required aria-label="Current password" placeholder="Current password" type="password" autoComplete="current-password" value={f.old} onChange={(e) => setF({ ...f, old: e.target.value })} className="min-w-40 flex-1" />
-        <Input required minLength={10} aria-label="New password" placeholder="New, at least 10 characters" type="password" autoComplete="new-password" value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} className="min-w-40 flex-1" />
-        <Button variant="outline" disabled={change.isPending}>Change</Button>
+        <Input required aria-label={t("Current password")} placeholder={t("Current password")} type="password" autoComplete="current-password" value={f.old} onChange={(e) => setF({ ...f, old: e.target.value })} className="min-w-40 flex-1" />
+        <Input required minLength={10} aria-label={t("New password")} placeholder={t("New, at least 10 characters")} type="password" autoComplete="new-password" value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} className="min-w-40 flex-1" />
+        <Button variant="outline" disabled={change.isPending}>{t("Change")}</Button>
       </form>
     </Section>
   );

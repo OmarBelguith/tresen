@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { toast } from "sonner";
 import type { Contact, InboxItem, Stage } from "@/lib/api";
 import { hueOf, person } from "@/lib/format";
+import { type Text, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export const hue = (value: number) => ({ "--hue": value }) as CSSProperties;
@@ -18,7 +19,7 @@ export function Face({ of, className }: { of: Pick<Contact, "name" | "email" | "
   );
 }
 
-const STATES: Record<string, [string, string, LucideIcon]> = {
+const STATES: Record<string, [Text, string, LucideIcon]> = {
   agent: ["Agent", "bg-agent text-agent-foreground", BotIcon],
   draft: ["Draft to approve", "bg-ask text-ask-foreground", PenLineIcon],
   waiting: ["Needs you", "bg-ask text-ask-foreground", HandIcon],
@@ -31,14 +32,14 @@ export const needsYou = (c: Item) => c.status === "waiting" || isDraft(c);
 
 export function StatusPill({ of, className }: { of: Item; className?: string }) {
   const [label, look, Icon] = STATES[isDraft(of) ? "draft" : of.status];
-  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap", look, className)}><Icon className="size-3" />{label}</span>;
+  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap", look, className)}><Icon className="size-3" />{t(label)}</span>;
 }
 
-export const STAGES: Record<Stage, [string, string]> = {
+export const STAGES: Record<Stage, [Text, string]> = {
   new: ["New", "bg-primary"], talking: ["Talking", "bg-ask-solid"], booked: ["Booked", "bg-good-solid"], won: ["Won", "bg-[oklch(0.6_0.17_300)]"], lost: ["Lost", "bg-muted-foreground/50"],
 };
 export const StageLabel = ({ stage }: { stage: Stage }) => (
-  <span className="inline-flex items-center gap-2"><i className={cn("size-2 rounded-full", STAGES[stage][1])} />{STAGES[stage][0]}</span>
+  <span className="inline-flex items-center gap-2"><i className={cn("size-2 rounded-full", STAGES[stage][1])} />{t(STAGES[stage][0])}</span>
 );
 
 export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {

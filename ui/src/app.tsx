@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, ApiError, DeskContext, type Me } from "./lib/api";
+import { useLanguage } from "./lib/i18n";
 import { go, useRoute } from "./lib/route";
 import { Calendar } from "./pages/calendar";
 import { Contacts } from "./pages/contacts";
@@ -14,6 +15,7 @@ const PAGES = { inbox: Inbox, calendar: Calendar, contacts: Contacts, setup: Set
 export function App() {
   const client = useQueryClient();
   const [page] = useRoute();
+  useLanguage();
   const [chosen, setChosen] = useState(() => Number(localStorage.getItem("tresen:company")));
   const me = useQuery({
     queryKey: ["me"], refetchInterval: 60_000,

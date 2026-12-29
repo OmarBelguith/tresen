@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDesk, useMine, type Week } from "@/lib/api";
 import { addDays, hueAt, isoDay, mondayOf, person } from "@/lib/format";
+import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], ROW = 64;
@@ -40,19 +41,19 @@ export function Calendar() {
   const from = Math.floor(Math.min(540, ...spans.map((s) => minute(s[0])), ...data.bookings.map((b) => minute(b.start.slice(11)))) / 60);
   const to = Math.ceil(Math.max(1020, ...spans.map((s) => minute(s[1])), ...data.bookings.map((b) => minute(b.end.slice(11)))) / 60);
   const y = (m: number) => ((m - from * 60) / 60) * ROW;
-  const sunday = addDays(monday, 6), part = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-GB", o);
+  const sunday = addDays(monday, 6), part = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString(locale(), o);
   const title = monday.getMonth() === sunday.getMonth() ? part(monday, { month: "long", year: "numeric" })
-    : `${part(monday, { month: "short" })} to ${part(sunday, { month: "short", year: "numeric" })}`;
+    : t("{from} to {to}", { from: part(monday, { month: "short" }), to: part(sunday, { month: "short", year: "numeric" }) });
   const color = (b: Booked) => hue(hueAt(data.services.findIndex((s) => s.id === b.service_id)));
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-2 border-b px-4 py-2.5">
         <h1 className="text-base font-semibold tracking-tight">{title}</h1>
-        <Button variant="outline" size="sm" onClick={() => setMonday(mondayOf(new Date()))}>This week</Button>
-        <div className="flex"><Button variant="ghost" size="icon-sm" aria-label="Week before" onClick={() => setMonday(addDays(monday, -7))}><ChevronLeftIcon /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Week after" onClick={() => setMonday(addDays(monday, 7))}><ChevronRightIcon /></Button></div>
-        <span className="text-muted-foreground max-sm:hidden">{data.bookings.length === 1 ? "1 appointment" : `${data.bookings.length} appointments`}</span>
+        <Button variant="outline" size="sm" onClick={() => setMonday(mondayOf(new Date()))}>{t("This week")}</Button>
+        <div className="flex"><Button variant="ghost" size="icon-sm" aria-label={t("Week before")} onClick={() => setMonday(addDays(monday, -7))}><ChevronLeftIcon /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Week after")} onClick={() => setMonday(addDays(monday, 7))}><ChevronRightIcon /></Button></div>
+        <span className="text-muted-foreground max-sm:hidden">{data.bookings.length === 1 ? t("1 appointment") : t("{n} appointments", { n: data.bookings.length })}</span>
         <div className="ml-auto"><Add services={data.services} /></div>
       </header>
       <div className="thin-scroll min-h-0 flex-1 overflow-auto">
@@ -108,14 +109,14 @@ function Details({ b, color }: { b: Booked; color: React.CSSProperties }) {
     <PopoverContent className="w-72 space-y-3" side="right">
       <div className="flex items-center gap-3"><Face of={b.contact} /><div className="min-w-0"><b className="block truncate font-semibold">{person(b.contact)}</b><span style={color} className="tint inline-block max-w-full truncate rounded px-1.5 text-xs font-medium">{b.service}</span></div></div>
       <div className="space-y-1.5">
-        <p className={line}><ClockIcon />{new Date(`${b.start.slice(0, 10)}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}, {b.start.slice(11, 16)} to {b.end.slice(11, 16)}</p>
+        <p className={line}><ClockIcon />{new Date(`${b.start.slice(0, 10)}T12:00`).toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" })}, {t("{from} to {to}", { from: b.start.slice(11, 16), to: b.end.slice(11, 16) })}</p>
         {b.contact.phone && <p className={line}><PhoneIcon /><a href={`tel:${b.contact.phone}`} className="hover:text-foreground">{b.contact.phone}</a></p>}
         {b.contact.email && <p className={line}><MailIcon /><span className="truncate">{b.contact.email}</span></p>}
       </div>
-      <p className="text-xs text-muted-foreground">Booked by {b.made_by === "agent" ? "the agent" : b.made_by}</p>
+      <p className="text-xs text-muted-foreground">{b.made_by === "agent" ? t("Booked by the agent") : t("Booked by {name}", { name: b.made_by })}</p>
       <div className="flex gap-2">
-        {b.conversation_id && <Button asChild size="sm" className="flex-1"><a href={`#/inbox/${b.conversation_id}`}><MessageSquareTextIcon />Open chat</a></Button>}
-        <Sure title="Cancel this appointment?" text={b.conversation_id ? `${person(b.contact)} gets a message about it.` : `${person(b.contact)} is not told automatically.`} yes="Cancel appointment" onYes={() => cancel.mutate()}><Button size="sm" variant="outline" className="flex-1">Cancel</Button></Sure>
+        {b.conversation_id && <Button asChild size="sm" className="flex-1"><a href={`#/inbox/${b.conversation_id}`}><MessageSquareTextIcon />{t("Open chat")}</a></Button>}
+        <Sure title={t("Cancel this appointment?")} text={b.conversation_id ? t("{name} gets a message about it.", { name: person(b.contact) }) : t("{name} is not told automatically.", { name: person(b.contact) })} yes={t("Cancel appointment")} onYes={() => cancel.mutate()}><Button size="sm" variant="outline" className="flex-1">{t("Cancel")}</Button></Sure>
       </div>
     </PopoverContent>
   );
@@ -130,24 +131,24 @@ function Add({ services }: { services: Week["services"] }) {
   const time = free.data?.includes(f.time) ? f.time : "";
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" disabled={!services.length} aria-label="Add appointment"><PlusIcon /><span className="max-sm:hidden">Add appointment</span></Button></DialogTrigger>
+      <DialogTrigger asChild><Button size="sm" disabled={!services.length} aria-label={t("Add appointment")}><PlusIcon /><span className="max-sm:hidden">{t("Add appointment")}</span></Button></DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (time) add.mutate(); }}>
-          <DialogHeader><DialogTitle>Add appointment</DialogTitle><DialogDescription>For customers who call or walk in. The agent sees it at once.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{t("Add appointment")}</DialogTitle><DialogDescription>{t("For customers who call or walk in. The agent sees it at once.")}</DialogDescription></DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5"><Label htmlFor="add-name">Name</Label><Input id="add-name" required maxLength={120} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label htmlFor="add-phone">Phone</Label><Input id="add-phone" type="tel" value={f.phone} onChange={(e) => set({ ...f, phone: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label htmlFor="add-name">{t("Name")}</Label><Input id="add-name" required maxLength={120} value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label htmlFor="add-phone">{t("Phone")}</Label><Input id="add-phone" type="tel" value={f.phone} onChange={(e) => set({ ...f, phone: e.target.value })} /></div>
           </div>
-          <div className="space-y-1.5"><Label htmlFor="add-service">Service</Label>
+          <div className="space-y-1.5"><Label htmlFor="add-service">{t("Service")}</Label>
             <Select value={service} onValueChange={(v) => set({ ...f, service: v })}><SelectTrigger id="add-service" className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>{services.map((s) => <SelectItem key={s.id} value={String(s.id)}>{s.name}, {s.minutes} min</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-1.5"><Label htmlFor="add-day">Day</Label><Input id="add-day" type="date" required value={f.date} onChange={(e) => set({ ...f, date: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label>Free times</Label>
-            <div className="thin-scroll flex max-h-32 flex-wrap gap-1.5 overflow-y-auto" role="group" aria-label="Free times">
+              <SelectContent>{services.map((s) => <SelectItem key={s.id} value={String(s.id)}>{s.name}, {s.minutes} {t("min")}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-1.5"><Label htmlFor="add-day">{t("Day")}</Label><Input id="add-day" type="date" required value={f.date} onChange={(e) => set({ ...f, date: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label>{t("Free times")}</Label>
+            <div className="thin-scroll flex max-h-32 flex-wrap gap-1.5 overflow-y-auto" role="group" aria-label={t("Free times")}>
               {free.data?.map((t) => <Button key={t} type="button" size="sm" variant={time === t ? "default" : "outline"} aria-pressed={time === t} className="tabular-nums" onClick={() => set({ ...f, time: t })}>{t}</Button>)}
-              {free.data?.length === 0 && <p className="text-muted-foreground">Nothing free on this day.</p>}
+              {free.data?.length === 0 && <p className="text-muted-foreground">{t("Nothing free on this day.")}</p>}
             </div></div>
-          <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>Back</Button><Button disabled={!time || add.isPending}>Add</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>{t("Back")}</Button><Button disabled={!time || add.isPending}>{t("Add")}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
