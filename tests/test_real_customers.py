@@ -74,7 +74,7 @@ def test_chat_language_and_privacy_link(client, db, shop):
     s = client.get(f"/api/c/{shop}/settings").json()
     url = f"/api/c/{shop}/settings"
     assert client.put(url, json={**s, "language": "de", "privacy_url": "https://radwerk.example/datenschutz", "keep_days": 30}).status_code == 200
-    assert client.get("/api/public/radwerk-altona").json() == {"name": "Radwerk Altona", "language": "de", "privacy_url": "https://radwerk.example/datenschutz", "ready": []}
+    assert client.get("/api/public/radwerk-altona").json() == {"name": "Radwerk Altona", "language": "de", "privacy_url": "https://radwerk.example/datenschutz", "ready": [], "demo": False}
     assert client.put(url, json={**s, "privacy_url": "javascript:alert(1)"}).status_code == 422
     assert client.put(url, json={**s, "keep_days": -1}).status_code == 422
 
@@ -107,13 +107,13 @@ def test_passwords_can_be_changed_and_reset(client, db, desk, shop):
 
 
 def test_an_older_database_gets_the_new_columns(db, shop):
-    new = ("language", "privacy_url", "keep_days")
+    new = ("language", "privacy_url", "keep_days", "demo_source")
     with db.shared() as c:
         for name in new:
             c.execute(sa.text(f"ALTER TABLE companies DROP COLUMN {name}"))
     again = Database(db.engine.url.render_as_string(hide_password=False))
     with again.company(shop) as t:
-        assert [t.profile()[name] for name in new] == ["en", "", 0]
+        assert [t.profile()[name] for name in new] == ["en", "", 0, ""]
         t.c.execute(sa.text("INSERT INTO companies (slug, name, about, timezone, hours, closed, parallel, notice_hours, mode, followup_hours, cap_usd, demo_until, created_at) "
                             "VALUES ('x', 'x', '', 'UTC', '{}', '[]', 1, 2, 'draft', 0, 5, '', 'x')"))  # as the older version does
     again.engine.dispose()

@@ -91,6 +91,8 @@ Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies
 
 The chat of a demo offers a few questions with answers written in advance. They use no model, so they work when the budget is used up or the model is busy, but they pass the same checks and book into the same calendar. In one of them the script promises a discount, to show a check stopping it.
 
+A demo counts how it is used: first screens, demos opened, demos in which someone wrote, messages typed or clicked, and what the agent did. These are numbers per day and link (`/?from=linkedin`), with nothing about who it was or what they wrote. `/api/public-demo/tidy` writes them to the server's log and erases demos that are over; on Vercel it runs every hour.
+
 To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else Mistral 5 Nano through Vercel's AI Gateway, which its free plan allows. That plan answers only a few calls per minute and model, so GPT-OSS 120B steps in when Nano is busy (`TRESEN_MODEL_BACKUPS`). Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
 
 ## Not there yet

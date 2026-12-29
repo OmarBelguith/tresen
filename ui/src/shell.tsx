@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDaysIcon, CheckIcon, ChevronsUpDownIcon, ConciergeBellIcon, ExternalLinkIcon, InboxIcon, LanguagesIcon, LogOutIcon, type LucideIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, UsersIcon } from "lucide-react";
+import { ArrowRightIcon, CalendarDaysIcon, CheckIcon, ChevronsUpDownIcon, ConciergeBellIcon, ExternalLinkIcon, InboxIcon, LanguagesIcon, LogOutIcon, type LucideIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, UsersIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { needsYou } from "./components/bits";
 import { Palette } from "./components/palette";
@@ -62,6 +62,9 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
+      {company.demo_until && !number && (
+        <a href={`/chat/${company.slug}`} className="flex shrink-0 items-center justify-center gap-2 bg-primary px-4 py-3 font-medium text-primary-foreground md:hidden">{t("Write as a customer")}<ArrowRightIcon className="size-4" /></a>
+      )}
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden bg-background md:my-2 md:mr-2 md:rounded-xl md:border md:shadow-sm">{children}</main>
 
       {!number && (
@@ -137,7 +140,6 @@ function PersonMenu({ compact = false }) {
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("Language")}</DropdownMenuLabel>
         {LANGUAGES.map(([key, label]) => <DropdownMenuItem key={key} lang={key} onSelect={() => setLanguage(key)}><LanguagesIcon />{label}{language() === key && <CheckIcon className="ml-auto" />}</DropdownMenuItem>)}
         <DropdownMenuSeparator />
-        {company.demo_until && <DropdownMenuItem asChild className="md:hidden"><a href={`/chat/${company.slug}`} target="_blank" rel="noreferrer"><ExternalLinkIcon />{t("Write as a customer")}</a></DropdownMenuItem>}
         <DropdownMenuItem onSelect={signOut}><LogOutIcon />{t("Sign out")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

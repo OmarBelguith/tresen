@@ -41,7 +41,7 @@ companies = sa.Table(
     "companies", meta, _id(), sa.Column("slug", Text, unique=True, nullable=False), sa.Column("name", Text, nullable=False),
     col("about", default=""), col("timezone", default="Europe/Berlin"), col("hours", Json, {}), col("closed", Json, []), col("parallel", Int, 1),
     col("notice_hours", Int, 2), col("mode", default="draft"), col("followup_hours", Int, 0), col("cap_usd", sa.Float, 5.0),
-    col("demo_until", default=""),  # a throwaway company of the public demo
+    col("demo_until", default=""), col("demo_source", default=""),  # a throwaway company of the public demo, and which link led to it
     col("language", default="en"), col("privacy_url", default=""), col("keep_days", Int, 0),  # 0: until someone erases them
     sa.Column("created_at", Text, nullable=False))
 users = sa.Table(
@@ -59,6 +59,10 @@ jobs = sa.Table(  # ids only, never content
     sa.UniqueConstraint("company_id", "kind", "ref"))
 
 demo_days = sa.Table("demo_days", meta, sa.Column("day", Text, primary_key=True), sa.Column("usd", sa.Float, nullable=False))  # model costs of all demos together
+
+demo_counts = sa.Table(  # how the public demo is used: numbers only, nothing about anyone
+    "demo_counts", meta, sa.Column("day", Text, primary_key=True), sa.Column("source", Text, primary_key=True), sa.Column("what", Text, primary_key=True),
+    sa.Column("n", Int, nullable=False))
 
 # ---------- one company's data ----------
 
@@ -231,6 +235,11 @@ class Database:
             if self.postgres:
                 c.execute(sa.text("SELECT set_config('tresen.company', :id, true)"), {"id": str(int(company_id))})
             yield Company(c, company_id)
+
+    def count(self, source: str, what: str) -> None:
+        with self.shared() as c:
+            c.execute(sa.text("INSERT INTO demo_counts (day, source, what, n) VALUES (:day, :source, :what, 1) "
+                              "ON CONFLICT (day, source, what) DO UPDATE SET n = demo_counts.n + 1"), {"day": iso(now())[:10], "source": source, "what": what})
 
     def erase_old_demos(self, at_most: int = 20) -> None:
         """A few at a time, because a visitor waits for it."""

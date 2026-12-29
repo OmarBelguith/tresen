@@ -36,6 +36,7 @@ class Desk:
         self.db, self.secret, self.base_url, self.clock, self.checks = db, secret.encode(), base_url.rstrip("/"), clock, checks
         self.gateway = gateway or (lambda company_id: Gateway(model, CompanyBudget(db, company_id)))
         self.ready: Callable[[Situation], dict[str, list[dict]]] = lambda _: {}  # questions with written answers, for demo companies
+        self.moved: Callable[[dict, str], None] = lambda *_: None  # told what the agent did for a demo's visitor
 
     # ---------- the visitor's side ----------
 
@@ -137,6 +138,8 @@ class Desk:
                     else:
                         t.add(d.messages, conversation_id=conversation_id, author="draft", text=self._preview(t, conversation, decision),
                               detail=as_json(decision), at=iso(self.clock()))
+                if situation.company["demo_until"]:
+                    self.moved(situation.company, "busy" if is_busy_note(decision.text) else decision.move)
                 return
             except SlotTaken:
                 continue  # someone was faster: think again with the new calendar

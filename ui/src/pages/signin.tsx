@@ -8,15 +8,18 @@ import { api } from "@/lib/api";
 import { language, LANGUAGES, setLanguage, t } from "@/lib/i18n";
 import { go } from "@/lib/route";
 
+/** Which post led here, from a link such as /?from=linkedin. */
+const SOURCE = new URLSearchParams(location.search).get("from") ?? "";
+
 export function SignIn({ onDone }: { onDone: () => void }) {
-  const start = useQuery({ queryKey: ["start"], queryFn: () => api<{ signup: boolean; demo: boolean }>("/start") });
+  const start = useQuery({ queryKey: ["start"], queryFn: () => api<{ signup: boolean; demo: boolean }>(`/start?source=${encodeURIComponent(SOURCE)}`), staleTime: Infinity });
   const [wants, setWants] = useState<boolean | null>(null);
   const creating = !!start.data?.signup && (wants ?? true);
   const enter = useMutation({
     mutationFn: (f: Record<string, unknown>) => (creating ? api("/signup", "POST", { ...f, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) : api("/signin", "POST", f)),
     onSuccess: () => { go(creating ? "setup" : "inbox"); onDone(); },
   });
-  const demo = useMutation({ mutationFn: () => api("/demo", "POST", { language: language() }), onSuccess: () => { go("inbox"); onDone(); } });
+  const demo = useMutation({ mutationFn: () => api("/demo", "POST", { language: language(), source: SOURCE }), onSuccess: () => { go("inbox"); onDone(); } });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); enter.mutate(Object.fromEntries(new FormData(e.currentTarget))); };
   if (!start.data) return null;
   const field = (name: string, label: string, props: React.ComponentProps<"input">) => <div className="space-y-1.5"><Label htmlFor={name}>{label}</Label><Input id={name} name={name} required {...props} /></div>;
