@@ -61,6 +61,8 @@ docker compose exec app python -m tresen.reset_password mara@example.com
 | Staff names, emails, password hashes | to sign in | removed by the owner |
 | A key in the visitor's browser | to show their own chat again | they clear it |
 
+If you [connect Google Calendar](google-calendar.md), Google receives the service, the time, and the name, phone and email of each customer with an appointment.
+
 The model provider receives the chat, the name, email and phone of that contact, their appointments, and the company's facts.
 
 ## A paragraph for a German privacy policy

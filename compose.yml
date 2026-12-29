@@ -25,6 +25,8 @@ services:
       TRESEN_MODEL_URL: ${TRESEN_MODEL_URL:-https://openrouter.ai/api/v1}
       TRESEN_MODEL_BACKUPS: ${TRESEN_MODEL_BACKUPS:-}
       TRESEN_MODEL_KEY: ${TRESEN_MODEL_KEY:-}
+      TRESEN_GOOGLE_ID: ${TRESEN_GOOGLE_ID:-}
+      TRESEN_GOOGLE_SECRET: ${TRESEN_GOOGLE_SECRET:-}
       TRESEN_SMTP_URL: ${TRESEN_SMTP_URL:-}
       TRESEN_MAIL_FROM: ${TRESEN_MAIL_FROM:-front desk <noreply@localhost>}
     ports:

@@ -145,7 +145,7 @@ NOT_FOR_THE_TEAM = ("This chat link", "That is a lot of messages", "That was a b
 def test_the_dashboard_has_german_for_what_the_server_says():
     german = Path("ui/src/lib/de.ts").read_text().split("export const fromServer")[1]
     source = "\n".join(p.read_text() for p in Path("tresen").glob("*.py"))
-    said = re.findall(r'(?:Refused|BadHours|ModelUnavailable|SlotTaken)\("([^"]+)"|HTTPException\(\d+, "([^"]+)"|reason="([^"]+)"', source)
+    said = re.findall(r'(?:Refused|BadHours|ModelUnavailable|SlotTaken|CalendarProblem)\("([^"]+)"|HTTPException\(\d+, "([^"]+)"|reason="([^"]+)"', source)
     texts = {next(filter(None, x)) for x in said}
     assert len(texts) > 30
     assert [x for x in sorted(texts) if f'"{x}"' not in german and not x.startswith(NOT_FOR_THE_TEAM)] == []

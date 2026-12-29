@@ -15,6 +15,7 @@ from .agent import EMAIL, PHONE, Decision, Situation, as_json, decide, from_json
 from .calendar import free_slots
 from .db import Company, CompanyBudget, Database, iso, parse
 from .gateway import CapReached, Gateway, ModelUnavailable, Prepared
+from .google import Google
 from .texts import is_busy_note, text, when
 
 MAX_MESSAGE = 2000
@@ -32,9 +33,11 @@ class SlotTaken(Refused):
 
 class Desk:
     def __init__(self, db: Database, model: str, secret: str, base_url: str = "http://localhost:8000",
-                 clock: Callable[[], datetime] = d.now, gateway: Callable[[int], Gateway] | None = None, checks: bool = True):
+                 clock: Callable[[], datetime] = d.now, gateway: Callable[[int], Gateway] | None = None, checks: bool = True,
+                 google: Google | None = None):
         self.db, self.secret, self.base_url, self.clock, self.checks = db, secret.encode(), base_url.rstrip("/"), clock, checks
         self.gateway = gateway or (lambda company_id: Gateway(model, CompanyBudget(db, company_id)))
+        self.google = google or Google(db, secret, base_url=base_url, clock=clock)
         self.ready: Callable[[Situation], dict[str, list[dict]]] = lambda _: {}  # questions with written answers, for demo companies
         self.moved: Callable[[dict, str], None] = lambda *_: None  # told what the agent did for a demo's visitor
 
@@ -107,9 +110,11 @@ class Desk:
     def answer(self, company_id: int, conversation_id: int) -> None:
         """Let the agent answer what the visitor wrote last. Runs in the worker; may run twice without harm."""
         for _ in range(3):
+            problem = self.google.refresh(company_id, max_age=60)
             with self.db.company(company_id) as t:
                 conversation = t.one(d.conversations, conversation_id)
                 situation, seen = self._situation(t, conversation)
+                situation.calendar_problem = problem
                 switched_off = t.profile()["mode"] == "off"
             if conversation["status"] != "agent" or not situation.messages or situation.messages[-1]["author"] != "visitor":
                 return
@@ -123,6 +128,8 @@ class Desk:
                     decision = Decision("reply", conversation["language"], text("demo_busy", conversation["language"]))
                 else:
                     decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up." if isinstance(exc, CapReached) else str(exc))
+            if decision.move in ("book", "change_booking") and (problem := self.google.refresh(company_id, max_age=5)):
+                decision = Decision("hand_over", decision.language, reason=problem, cost_usd=decision.cost_usd)
             try:
                 with self.db.company(company_id) as t:
                     t.lock()
@@ -168,7 +175,16 @@ class Desk:
 
     def _busy(self, t: Company, without: int | None = None) -> list[tuple[datetime, datetime]]:
         rows = t.rows(d.bookings, d.bookings.c.status == "booked", d.bookings.c.end > iso(self.clock()))
-        return [(parse(b["start"]), parse(b["end"])) for b in rows if b["id"] != without]
+        busy = [(parse(b["start"]), parse(b["end"])) for b in rows if b["id"] != without]
+        for calendar in t.rows(d.calendars):  # an entry takes one place, a whole day takes all of them
+            for start, end, whole_day in calendar["busy"]:
+                busy += [(parse(start), parse(end))] * (t.profile()["parallel"] if whole_day else 1)
+        return busy
+
+    def _to_google(self, t: Company, booking_id: int) -> None:
+        """After every change to a booking. The worker writes what is true by then."""
+        if t.rows(d.calendars):
+            t.schedule("calendar", booking_id, d.now())
 
     def _preview(self, t: Company, conversation: dict, x: Decision) -> str:
         if x.move == "reply":
@@ -202,7 +218,9 @@ class Desk:
             if x.move in ("book", "change_booking"):
                 self._put_in_calendar(t, conversation, x, actor)
             elif x.move == "cancel_booking":
-                t.change(d.bookings, self._meant(t, number, x)["id"], status="cancelled")
+                cancelled = self._meant(t, number, x)["id"]
+                t.change(d.bookings, cancelled, status="cancelled")
+                self._to_google(t, cancelled)
                 if not self._upcoming(t, number):
                     t.change(d.contacts, contact["id"], stage="talking")
             elif contact["stage"] == "new":
@@ -218,10 +236,25 @@ class Desk:
         times = {"start": iso(x.start), "end": iso(x.start + timedelta(minutes=service["minutes"]))}
         if old:
             t.change(d.bookings, old["id"], **times)
+            self._to_google(t, old["id"])
         else:
-            t.add(d.bookings, contact_id=conversation["contact_id"], conversation_id=conversation["id"], service_id=service["id"],
-                  service=service["name"], made_by=actor, **times)
+            self._to_google(t, t.add(d.bookings, contact_id=conversation["contact_id"], conversation_id=conversation["id"], service_id=service["id"],
+                                     service=service["name"], made_by=actor, **times))
         t.change(d.contacts, conversation["contact_id"], stage="booked")
+
+    def book_by_hand(self, company_id: int, service_id: int, start: datetime, name: str, phone: str, person: str) -> int:
+        """`start` is local time at the company. If Google does not answer, the times read last still count."""
+        self.google.refresh(company_id, max_age=5)
+        with self.db.company(company_id) as t:
+            service = t.one(d.services, service_id)
+            start = start.replace(tzinfo=ZoneInfo(t.profile()["timezone"]))
+            self.check_free(t, service["minutes"], start)
+            contact = t.add(d.contacts, name=name, phone=phone, stage="booked", source="added by " + person, created_at=iso(d.now()))
+            t.note(person, "book", service=service["name"])
+            booking_id = t.add(d.bookings, contact_id=contact, service_id=service["id"], service=service["name"], start=iso(start),
+                               end=iso(start + timedelta(minutes=service["minutes"])), made_by=person)
+            self._to_google(t, booking_id)
+            return booking_id
 
     def check_free(self, t: Company, minutes: int, start: datetime, without: int | None = None) -> None:
         """Holds the company's lock until the transaction ends, so two bookings cannot take the same time."""
@@ -266,6 +299,7 @@ class Desk:
     # ---------- the team's side ----------
 
     def approve(self, company_id: int, conversation_id: int, person: str, edited: str | None = None) -> None:
+        self.google.refresh(company_id, max_age=5)
         with self.db.company(company_id) as t:
             t.lock()
             conversation, draft = t.one(d.conversations, conversation_id), self._draft(t, conversation_id)
@@ -310,6 +344,7 @@ class Desk:
             if booking["status"] != "booked":
                 raise Refused("This appointment is already cancelled.")
             t.change(d.bookings, booking_id, status="cancelled")
+            self._to_google(t, booking_id)
             t.change(d.contacts, booking["contact_id"], stage="talking")
             t.note(person, "cancel_booking", booking=booking_id)
             if booking["conversation_id"]:
@@ -334,6 +369,8 @@ class Desk:
             t.unschedule("followup", c["id"])
         for m in t.rows(d.outbox, d.outbox.c.contact_id == contact_id):
             t.unschedule("mail", m["id"])
+        for b in t.rows(d.bookings, d.bookings.c.contact_id == contact_id):
+            self._to_google(t, b["id"])  # it will find no booking, and remove the entry
         for table in (d.bookings, d.outbox, d.conversations):
             t.remove(table, table.c.contact_id == contact_id)
         t.remove(d.contacts, d.contacts.c.id == contact_id)

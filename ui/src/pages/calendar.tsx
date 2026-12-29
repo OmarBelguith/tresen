@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDesk, useMine, type Week } from "@/lib/api";
 import { addDays, clock, hueAt, isoDay, mondayOf, person } from "@/lib/format";
-import { locale, t } from "@/lib/i18n";
+import { locale, t, told } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], ROW = 64;
@@ -56,6 +56,7 @@ export function Calendar() {
         <span className="text-muted-foreground max-sm:hidden">{data.bookings.length === 1 ? t("1 appointment") : t("{n} appointments", { n: data.bookings.length })}</span>
         <div className="ml-auto"><Add services={data.services} /></div>
       </header>
+      {data.calendar_problem && <p className="border-b bg-ask px-4 py-2 text-ask-foreground">{told(data.calendar_problem)} <a href="#/setup" className="underline underline-offset-4">{t("Front desk")}</a></p>}
       <div className="thin-scroll min-h-0 flex-1 overflow-auto">
         <div className="grid min-w-[700px] grid-cols-[3rem_repeat(7,minmax(0,1fr))]">
           <div className="sticky top-0 left-0 z-30 border-b bg-background" />
@@ -76,6 +77,10 @@ export function Calendar() {
             return (
               <div key={key} style={{ height: (to - from) * ROW, backgroundSize: `100% ${ROW}px` }} className="relative border-l bg-muted/70 bg-[linear-gradient(var(--border)_1px,transparent_1px)]">
                 {(data.closed.includes(date) ? [] : data.hours[key] || []).map(([a, b]) => <i key={a} style={{ top: y(minute(a)), height: y(minute(b)) - y(minute(a)), backgroundSize: `100% ${ROW}px` }} className="absolute inset-x-0 bg-background bg-[linear-gradient(var(--border)_1px,transparent_1px)]" />)}
+                {data.elsewhere.filter(([a, b]) => a.slice(0, 10) <= date && b.slice(0, 16) > `${date}T00:00`).map(([a, b], j) => {
+                  const start = Math.max(from * 60, a.slice(0, 10) < date ? 0 : minute(a.slice(11))), end = Math.min(to * 60, b.slice(0, 10) > date ? 1440 : minute(b.slice(11)));
+                  return end > start && <span key={j} title={t("Busy in Google Calendar")} style={{ top: y(start) + 1, height: y(end) - y(start) - 3 }} className="absolute inset-x-0.5 z-[4] overflow-hidden rounded-md border border-dashed bg-secondary/90 px-1.5 py-1 text-[11px] leading-tight text-muted-foreground">{t("Busy in Google Calendar")}</span>;
+                })}
                 {date === now.date && now.minutes >= from * 60 && now.minutes <= to * 60 && <i style={{ top: y(now.minutes) }} className="absolute inset-x-0 z-10 border-t-2 border-destructive before:absolute before:-top-[5px] before:-left-1 before:size-2 before:rounded-full before:bg-destructive" />}
                 {placed.map(([b, lane]) => {
                   const top = y(minute(b.start.slice(11))), height = y(minute(b.end.slice(11))) - top - 3;

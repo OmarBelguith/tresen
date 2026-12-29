@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpenIcon, BotIcon, BuildingIcon, CheckIcon, ClockIcon, CodeIcon, CopyIcon, ExternalLinkIcon, GaugeIcon, type LucideIcon, KeyRoundIcon, MailWarningIcon, MoreHorizontalIcon, PenLineIcon, PlusIcon, PowerOffIcon, ShieldCheckIcon, Trash2Icon, UsersIcon, WrenchIcon, ZapIcon } from "lucide-react";
+import { BookOpenIcon, BotIcon, BuildingIcon, CalendarDaysIcon, CheckIcon, ClockIcon, CodeIcon, CopyIcon, ExternalLinkIcon, GaugeIcon, type LucideIcon, KeyRoundIcon, MailWarningIcon, MoreHorizontalIcon, PenLineIcon, PlusIcon, PowerOffIcon, ShieldCheckIcon, Trash2Icon, UsersIcon, WrenchIcon, ZapIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Face, useChange } from "@/components/bits";
@@ -12,13 +12,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Settings, type Teammate, useDesk, useMine } from "@/lib/api";
 import { clock, readClock } from "@/lib/format";
-import { locale, money, type Text, t } from "@/lib/i18n";
+import { locale, money, told, type Text, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const DAYS: Record<string, Text> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 const SECTIONS: [string, Text, LucideIcon][] = [
   ["agent", "Agent", BotIcon], ["company", "Company", BuildingIcon], ["services", "Services", WrenchIcon], ["answers", "Answers", BookOpenIcon],
-  ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["privacy", "Privacy", ShieldCheckIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
+  ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["privacy", "Privacy", ShieldCheckIcon], ["calendar", "Calendar", CalendarDaysIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
 ];
 const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "cap_usd", "services", "facts", "language", "privacy_url", "keep_days"] as const;
 /** The part a person can change, and with it the test for unsaved changes. */
@@ -65,7 +65,7 @@ export function Setup() {
       </header>
       <div className="flex min-h-0 flex-1">
         <nav aria-label={t("Sections")} className="hidden w-48 shrink-0 space-y-0.5 border-r p-3 lg:block">
-          {SECTIONS.map(([key, label, Icon]) => <button key={key} type="button" onClick={() => jump(key)} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Icon className="size-4" />{t(label)}</button>)}
+          {SECTIONS.filter(([key]) => key !== "calendar" || !company.demo_until).map(([key, label, Icon]) => <button key={key} type="button" onClick={() => jump(key)} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Icon className="size-4" />{t(label)}</button>)}
         </nav>
         <div className="thin-scroll min-w-0 flex-1 overflow-y-auto bg-canvas/50">
           <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
@@ -140,7 +140,7 @@ export function Setup() {
               <Field label={t("Erase people after")} hint={t("Counted from their last message or appointment. Everything about them is erased for good. 0 keeps them until you erase them.")}><Unit unit={t("days")}><Input type="number" min={0} max={3650} required value={s.keep_days} onChange={(e) => set({ keep_days: Number(e.target.value) })} /></Unit></Field>
             </Section>
           </fieldset></form>
-          <Website s={s} /><Team /><Password />
+          {!company.demo_until && <GoogleCalendar s={settings.data ?? s} />}<Website s={s} /><Team /><Password />
           <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent>
             <AlertDialogHeader><AlertDialogTitle>{t("Erase people after {n} days?", { n: s.keep_days })}</AlertDialogTitle><AlertDialogDescription>{t("Everyone without a message or appointment in the last {n} days is erased within the hour, and later ones as they reach that age. This cannot be undone.", { n: s.keep_days })}</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>{t("Back")}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => save.mutate()}>{t("Save and erase")}</AlertDialogAction></AlertDialogFooter>
@@ -217,6 +217,36 @@ const Clock = ({ label, value, onChange }: { label: string; value: string; onCha
 function Typed<T>({ value, show, read, onChange, ...props }: { value: T; show: (v: T) => string; read: (t: string) => T; onChange: (v: T) => void } & Omit<ComponentProps<"input">, "value" | "onChange">) {
   const [text, setText] = useState<string | null>(null);
   return <Input {...props} value={text ?? show(value)} onChange={(e) => { setText(e.target.value); onChange(read(e.target.value)); }} onBlur={() => setText(null)} />;
+}
+
+const BACK: Record<string, Text> = {
+  connected: "Google Calendar is connected.", not_allowed: "Google did not get your permission. Please try again and tick the box for the calendar.", failed: "That did not work. Please try again.",
+};
+function GoogleCalendar({ s }: { s: Settings }) {
+  const { company } = useDesk(), mine = useMine(), owner = company.role === "owner";
+  const connect = useChange(() => mine<{ url: string }>("/google", "POST").then(({ url }) => { location.href = url; }));
+  const disconnect = useChange(() => mine("/google", "DELETE"));
+  useEffect(() => { // Google sends the owner back to /?google=connected#/setup
+    const back = new URLSearchParams(location.search).get("google");
+    if (!back) return;
+    history.replaceState(null, "", "/#/setup");
+    if (back === "connected") toast.success(t(BACK.connected)); else toast.error(t(BACK[back] ?? BACK.failed));
+    document.getElementById("s-calendar")?.scrollIntoView({ block: "start" });
+  }, []);
+  return (
+    <Section id="calendar" title={t("Google Calendar")} text={t("When you are busy there, nobody can book here. Appointments from here appear there.")}>
+      {s.google ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
+          <span className={cn("size-2.5 shrink-0 rounded-full", s.google.problem ? "bg-ask-solid" : "bg-good-solid")} />
+          <span className="min-w-0 flex-1"><b className="block truncate font-medium">{s.google.name || t("Google Calendar")}</b><span className="block text-muted-foreground">{s.google.problem ? told(s.google.problem) : t("Connected")}</span></span>
+          {owner && s.google.problem && s.google_ready && <Button type="button" size="sm" disabled={connect.isPending} onClick={() => connect.mutate()}>{t("Connect again")}</Button>}
+          {owner && <Sure title={t("Disconnect Google Calendar?")} text={t("Its busy times no longer block bookings. Appointments that are already there stay.")} yes={t("Disconnect")} onYes={() => disconnect.mutate()}><Button type="button" size="sm" variant="outline">{t("Disconnect")}</Button></Sure>}
+        </div>
+      ) : s.google_ready ? owner && <Button type="button" variant="outline" disabled={connect.isPending} onClick={() => connect.mutate()}><CalendarDaysIcon />{t("Connect Google Calendar")}</Button>
+        : <p className="text-muted-foreground">{t("Not set up on this server yet.")} <a className="underline underline-offset-4" href="https://github.com/OmarBelguith/tresen/blob/main/docs/google-calendar.md" target="_blank" rel="noreferrer">{t("How to set it up")}</a></p>}
+      <p className="text-xs text-muted-foreground">{t("Only times are read, never titles. An entry takes one place, a whole day closes the day. Move or cancel appointments here, not in Google.")}</p>
+    </Section>
+  );
 }
 
 function Website({ s }: { s: Settings }) {

@@ -112,6 +112,7 @@ class Situation:
     bookings: list[dict]  # the visitor's upcoming ones made in this conversation
     busy: list[tuple[datetime, datetime]]
     now: datetime  # in the company's time zone
+    calendar_problem: str = ""  # why the free times are not known
 
 
 @dataclass
@@ -273,6 +274,8 @@ class _Desk:
         return next((b for b in self.s.bookings if b["id"] == move.booking_id), None)
 
     def slots(self, service: dict, first: date, last: date, moving: dict | None = None) -> list[datetime]:
+        if self.s.calendar_problem:  # better a person than a guess
+            raise ModelUnavailable(self.s.calendar_problem)
         busy = list(self.s.busy)
         if moving:  # its own old time does not stand in the way
             busy.remove((moving["from"], moving["until"]))
