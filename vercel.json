@@ -3,6 +3,12 @@
   "regions": [
     "iad1"
   ],
+  "crons": [
+    {
+      "path": "/api/public-demo/tidy",
+      "schedule": "7 * * * *"
+    }
+  ],
   "functions": {
     "vercel_app.py": {
       "maxDuration": 60,

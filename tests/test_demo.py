@@ -4,6 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from tresen import db as d
@@ -120,3 +121,34 @@ def test_phone_numbers(text, number):
 
 def test_totals_in_dollars():
     assert _totals(["1 x $89", "2 x 129"], {89.0, 129.0}) == {"89", "258", "347"}
+
+
+def test_the_demo_counts_use_but_no_one(db, desk, script, capsys):
+    app = create_app(db, desk, work=False, demo_usd=1, inline=True)
+    with TestClient(app, headers={"x-tresen": "1"}) as c:
+        c.get("/api/start?source=linkedin")
+        c.get("/api/me")
+        c.post("/api/demo", json={"language": "en", "source": "linkedin"})
+        company = c.get("/api/me").json()["companies"][0]
+        url = f"/api/public/{company['slug']}"
+        assert c.get(url).json()["demo"] is True
+        script.plan({"reply": "Hello!"}, ModelUnavailable("busy"))
+        head = {"authorization": "Bearer " + c.post(f"{url}/chats", json={"text": "My name is Zoe Quill"}).json()["token"]}
+        c.post(f"{url}/chat/answer", json={}, headers=head)
+        c.post(f"{url}/chat", json={"text": "Hm"}, headers=head)
+        c.post(f"{url}/chat/answer", json={}, headers=head)
+        head = {"authorization": "Bearer " + c.post(f"{url}/chats", json={"text": "Can I get 30% off?", "ready": True}).json()["token"]}
+        c.post(f"{url}/chat/answer", json={}, headers=head)
+        c.post("/api/demo", json={"language": "en", "source": "https://spam.example/<b>"})
+        capsys.readouterr()
+        assert c.get("/api/public-demo/tidy").status_code == 200
+    said = capsys.readouterr().out
+    assert '"linkedin": {"busy": 1, "clicked": 1, "first_screen": 1, "hand_over": 1, "opened": 1, "reply": 1, "tried": 1, "typed": 2}' in said
+    assert '"other": {"opened": 1}' in said and "Zoe" not in said and "spam" not in said
+
+
+def test_nothing_is_counted_without_the_demo(client, db):
+    client.get("/api/start?source=linkedin")
+    assert client.get("/api/public-demo/tidy").status_code == 404
+    with db.shared() as c:
+        assert c.execute(sa.select(d.demo_counts)).all() == []

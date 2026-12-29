@@ -7,6 +7,8 @@ body { margin: 0 auto; height: 100dvh; max-width: 720px; display: flex; flex-dir
 header { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 header strong { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.3; min-height: 1.3em; }
 header span, header a { color: var(--soft); font-size: 12.5px; line-height: 1.4; }
+#team { margin-left: auto; flex: none; padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); font-size: 13.5px; font-weight: 500; text-decoration: none; }
+#team:hover { background: var(--canvas); }
 main { flex: 1; overflow-y: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 10px; background: var(--canvas); scrollbar-width: thin; }
 main p { margin: 0; padding: 10px 14px; border-radius: 18px; max-width: 84%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .visitor { align-self: flex-end; background: var(--mine); color: #fff; border-bottom-right-radius: 6px; }

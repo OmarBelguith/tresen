@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -28,6 +29,7 @@ from .worker import Mailer, Worker
 WEB = Path(__file__).parent / "web"
 COOKIE = "tresen"
 DEMO_HOURS, DEMO_CAP_USD, MAX_DEMOS = 24, 0.03, 3000  # the last one is for the size of the database
+SOURCES = ("linkedin", "x", "hn", "reddit", "github", "test")  # a link such as /?from=linkedin tells which post led here
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 WEEK = {day: [["09:00", "17:00"]] for day in ("mon", "tue", "wed", "thu", "fri")}
 
@@ -43,8 +45,9 @@ class SignUp(SignIn):
     timezone: str = "Europe/Berlin"
 
 
-class Language(BaseModel):
+class DemoStart(BaseModel):
     language: str
+    source: str = ""
 
 
 class Words(BaseModel):
@@ -114,6 +117,7 @@ class NewPassword(BaseModel):
 
 class Message(BaseModel):
     text: str
+    ready: bool = False  # one of the demo's own questions
 
 
 class Lead(BaseModel):
@@ -164,8 +168,9 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     demos = db.demo_usd > 0
     if demos:
         desk.ready = demo.ready
+        desk.moved = lambda company, move: db.count(company["demo_source"], move)
     worker = Worker(db, desk, Mailer(env.get("TRESEN_SMTP_URL"), env.get("TRESEN_MAIL_FROM", "front desk <noreply@localhost>")))
-    sign_ins, new_demos, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(5, 3600), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
+    sign_ins, new_demos, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(20, 3600), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -238,16 +243,21 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         response.set_cookie(COOKIE, token, max_age=int(auth.SESSION.total_seconds()), httponly=True, samesite="lax",
                             secure=desk.base_url.startswith("https://"))
 
+    def known(source: str) -> str:
+        return source if source in SOURCES else "other" if source else "direct"
+
     def may_sign_up() -> bool:
         with db.shared() as c:
             return signups == "open" or c.scalar(sa.select(sa.func.count()).select_from(d.users)) == 0
 
     @app.get("/api/start")
-    def start():
+    def start(source: str | None = None):
+        if demos and source is not None:
+            db.count(known(source), "first_screen")
         return {"signup": may_sign_up() and not demos, "demo": demos}
 
     @app.post("/api/demo")
-    def try_it(request: Request, response: Response, body: Language | None = None):
+    def try_it(request: Request, response: Response, body: DemoStart | None = None):
         """A made-up company of one's own for a day. All demos share one AI budget per day."""
         if not demos:
             raise HTTPException(404, "Not found.")
@@ -261,10 +271,26 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         wanted = body.language if body else request.headers.get("accept-language", "").lower()
         shop = demo.GERMAN if wanted.startswith("de") else demo.AMERICAN
         user_id = create_user(db, shop.person, f"demo-{secrets.token_hex(8)}@demo.example", secrets.token_urlsafe(16))
-        company_id = create_company(db, owner_id=user_id, **shop.company | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
+        company_id = create_company(db, owner_id=user_id, **shop.company | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_source=known(body.source if body else ""), demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
         demo.fill(db, company_id, shop)
         demo.fill_examples(db, company_id, shop)
+        db.count(known(body.source if body else ""), "opened")
         remember(response, auth.open_session(db, user_id))
+        return {"ok": True}
+
+    @app.get("/api/public-demo/tidy")
+    def tidy():
+        """Called every hour where nothing runs in the background. Erases demos that are over and logs how the demo was used."""
+        if not demos:
+            raise HTTPException(404, "Not found.")
+        db.erase_old_demos(at_most=200)
+        with db.shared() as c:
+            rows = c.execute(sa.select(d.demo_counts).order_by(d.demo_counts.c.day, d.demo_counts.c.source, d.demo_counts.c.what)).mappings().all()
+        days: dict[str, dict] = {}
+        for r in rows:
+            days.setdefault(r["day"], {}).setdefault(r["source"], {})[r["what"]] = r["n"]
+        for day, sources in list(days.items())[-14:]:
+            print("demo numbers", day, json.dumps(sources), flush=True)
         return {"ok": True}
 
     @app.post("/api/signup")
@@ -499,7 +525,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     def company_by(slug: str) -> dict:
         with db.shared() as c:
-            row = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.language, d.companies.c.privacy_url).where(d.companies.c.slug == slug)).mappings().first()
+            row = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.language, d.companies.c.privacy_url, d.companies.c.demo_until, d.companies.c.demo_source).where(d.companies.c.slug == slug)).mappings().first()
         if row is None:
             raise HTTPException(404, "Not found.")
         return dict(row)
@@ -508,6 +534,17 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         if not limit.allows(key):
             raise HTTPException(429, "That was a bit fast. Please wait a moment.")
 
+    def count_message(company: dict, body: Message) -> None:
+        """How many visitors of the demo tried the chat, and how. Never who, or what they wrote."""
+        if not demos or not company["demo_until"]:
+            return
+        with db.company(company["id"]) as t:
+            first = not t.rows(d.log, d.log.c.action == "tried")
+            if first:
+                t.note("visitor", "tried")
+        for what in (["tried"] if first else []) + ["clicked" if body.ready else "typed"]:
+            db.count(company["demo_source"], what)
+
     def visitor(slug: str, request: Request) -> tuple[int, int]:
         company_id = company_by(slug)["id"]
         return company_id, desk.conversation_of(company_id, request.headers.get("authorization", "").removeprefix("Bearer "))
@@ -515,13 +552,15 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.get("/api/public/{slug}")
     def hello(slug: str):
         company = company_by(slug)
-        return {k: company[k] for k in ("name", "language", "privacy_url")} | {"ready": desk.offers(company["id"])}
+        return {k: company[k] for k in ("name", "language", "privacy_url")} | {"ready": desk.offers(company["id"]), "demo": bool(company["demo_until"])}
 
     @app.post("/api/public/{slug}/chats")
     def new_chat(slug: str, body: Message, request: Request):
-        company_id = company_by(slug)["id"]
+        company = company_by(slug)
         limited(new_chats, address(request))
-        return {"token": desk.token(company_id, desk.start(company_id, body.text))}
+        number = desk.start(company["id"], body.text)
+        count_message(company, body)
+        return {"token": desk.token(company["id"], number)}
 
     @app.options("/api/public/{slug}/leads")
     def leads_preflight(slug: str):
@@ -562,6 +601,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         company_id, number = visitor(slug, request)
         limited(chat_messages, f"{company_id}:{number}")
         desk.visitor_writes(company_id, number, body.text)
+        count_message(company_by(slug), body)
         return {"ok": True}
 
     # ---------- pages ----------
