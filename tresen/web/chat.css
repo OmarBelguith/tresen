@@ -15,10 +15,15 @@ main p { margin: 0; padding: 10px 14px; border-radius: 18px; max-width: 84%; whi
 .state { color: var(--soft); font-size: 13px; padding: 2px 4px !important; }
 #problem { color: var(--bad); margin: 0; padding: 0 18px; font-size: 14px; }
 #problem:not(:empty) { padding-top: 10px; }
+#ready { padding: 10px 16px 0; background: var(--bg); }
+#ready small { display: block; color: var(--soft); font-size: 12.5px; margin-bottom: 7px; }
+#questions { display: flex; flex-wrap: wrap; gap: 6px; }
+#questions button { font: inherit; font-size: 14px; line-height: 1.35; text-align: left; color: var(--mine); background: color-mix(in srgb, var(--mine) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--mine) 28%, transparent); border-radius: 16px; padding: 7px 12px; cursor: pointer; }
+#questions button:hover { background: color-mix(in srgb, var(--mine) 15%, var(--bg)); }
 form { display: flex; align-items: flex-end; gap: 6px; margin: 12px; padding: 5px; border: 1px solid var(--line); border-radius: 22px; background: var(--bg); transition: border-color .15s, box-shadow .15s; }
 form:focus-within { border-color: var(--mine); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mine) 18%, transparent); }
 textarea { flex: 1; min-width: 0; max-height: 140px; field-sizing: content; resize: none; font: inherit; font-size: 16px; line-height: 24px; color: inherit; background: transparent; border: 0; outline: 0; padding: 5px 10px; }
 textarea::placeholder { color: var(--soft); }
-button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; color: #fff; background: var(--mine); border: 0; border-radius: 50%; cursor: pointer; }
-button:disabled { opacity: .5; }
+#send { display: grid; place-items: center; width: 34px; height: 34px; flex: none; color: #fff; background: var(--mine); border: 0; border-radius: 50%; cursor: pointer; }
+#send:disabled { opacity: .5; }
 button:focus-visible { outline: 3px solid #5a9bea; outline-offset: 1px; }

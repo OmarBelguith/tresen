@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import rows
 from tresen import db as d
+from tresen import demo
 from tresen.app import create_app, create_company, create_user
 from tresen.db import Database, with_own_role
 from tresen.worker import Mailer, Worker
@@ -169,8 +170,8 @@ def test_pages_load_and_only_the_chat_can_be_embedded(client, shop):
         assert client.get(path).status_code == 200
 
 
-def test_a_demo_is_private_limited_and_erased(db, desk, shop):
-    with TestClient(create_app(db, desk, work=False, demos=2), headers={"x-tresen": "1"}) as c:
+def test_a_demo_is_private_limited_and_erased(db, desk, shop, monkeypatch):
+    with TestClient(create_app(db, desk, work=False, demo_usd=1), headers={"x-tresen": "1"}) as c:
         assert c.post("/api/demo").status_code == 200
         first = c.get("/api/me").json()["companies"]
         assert len(first) == 1 and first[0]["id"] != shop
@@ -178,12 +179,12 @@ def test_a_demo_is_private_limited_and_erased(db, desk, shop):
         inbox = c.get(f"{base}/inbox").json()
         assert sorted(x["status"] for x in inbox) == ["agent"] * 3 + ["waiting"] * 2
         assert all(not m["detail"].get("stopped") for m in rows(db, first[0]["id"], d.messages))
-        assert len(rows(db, first[0]["id"], d.bookings)) == 8
+        assert len(rows(db, first[0]["id"], d.bookings)) == len(demo.AMERICAN.week) + 2
         s = c.get(f"{base}/settings").json()
         c.put(f"{base}/settings", json={**s, "cap_usd": 1000})
         assert c.get(f"{base}/settings").json()["cap_usd"] == 0.03
         assert c.post(f"{base}/team", json={"name": "x", "email": "x@x.example"}).status_code == 409
-        assert c.post("/api/demo").status_code == 200
+        monkeypatch.setattr("tresen.app.MAX_DEMOS", 1)
         assert c.post("/api/demo").status_code == 429
         with db.shared() as conn:
             conn.execute(d.companies.update().where(d.companies.c.id == first[0]["id"]).values(demo_until="2000"))

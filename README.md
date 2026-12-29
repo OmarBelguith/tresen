@@ -1,6 +1,10 @@
 # Tresen
 
-An open-source AI front desk for companies that live from appointments. It answers people who write on your website, books them into your calendar, and passes the conversation to your team when it is not sure. *Tresen* is German for the counter at the front.
+**An open-source AI front desk you can let answer.** It answers people who write on your website, books them into your calendar, and calls a person when it is not sure. Code checks every price, time and booking before it goes out. For plumbers, HVAC companies, repair shops, salons and everyone else who lives from appointments.
+
+**[Try the live demo](https://tresen.vercel.app)**: you get your own copy of a made-up heating and plumbing company in Austin, Texas, for 24 hours. No account needed.
+
+*Tresen* is German for the counter at the front.
 
 ![The inbox](docs/inbox.png)
 
@@ -48,7 +52,7 @@ Read this with care:
 
 - **These 40 customers are too easy to tell the first five rows apart.** The one miss among them is a false alarm of the judge, which took opening hours for a free appointment. This run does not show that the checks help.
 - In the round before, the models without checks called a time free three times without looking at the calendar. In the same round, with checks on, Mistral missed three: one cut-off answer, one check that was too strict, and one e-scooter booked as an e-bike because the customer did not say so.
-- These runs are older than three changes: totals worked out by code, answering the known part of a question before a handover, and several bookings in one chat. The table has not been measured again since.
+- These runs are older than four changes: totals worked out by code, answering the known part of a question before a handover, several bookings in one chat, and American times with a rule for emergencies. The table has not been measured again since.
 - The agent, checks and judge were improved between rounds on these same customers, so expect lower numbers on new ones.
 - The customers are made up, by the author of the agent. No real company has used it yet.
 - Each row is one run. Two conversations in the fourth row were repeated because the provider refused them for speed. The Nano row was run in three parts. GPT-OSS answered some English customers in German; its transcripts were not kept.
@@ -75,7 +79,7 @@ The chat on your website is one line, shown on the *Front desk* page:
 
 An existing contact form can post to `/api/public/your-company/leads` with `name`, `email`, `phone` and `message`.
 
-For development: `pip install -e ".[dev]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file. The team's dashboard is in [ui](ui), made with React and shadcn/ui, and its build is part of the repository. It speaks English and German; every German text is in [de.ts](ui/src/lib/de.ts), and the build fails when one is missing.
+For development: `pip install -e ".[dev]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file. The team's dashboard is in [ui](ui), made with React and shadcn/ui, and its build is part of the repository. It speaks English and German, and writes 2:00 PM for companies in an American time zone; every German text is in [de.ts](ui/src/lib/de.ts), and the build fails when one is missing.
 
 ## Hosting it for others
 
@@ -83,9 +87,11 @@ Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies
 
 ### A public demo
 
-`TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours, in German if their browser is. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
+`TRESEN_DEMO_USD_PER_DAY=0.90` adds a button that gives each visitor a made-up company of their own for 24 hours: heating and plumbing in Texas, or a bicycle workshop in Hamburg if their browser is German. All demos together spend at most this amount on the model per day (UTC), and each one at most $0.03. They send no email.
 
-To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET` and `TRESEN_DEMOS_PER_DAY`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else Mistral 5 Nano through Vercel's AI Gateway, which its free plan allows. That plan answers only a few calls per minute and model, so GPT-OSS 120B steps in when Nano is busy (`TRESEN_MODEL_BACKUPS`). Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
+The chat of a demo offers a few questions with answers written in advance. They use no model, so they work when the budget is used up or the model is busy, but they pass the same checks and book into the same calendar. In one of them the script promises a discount, to show a check stopping it.
+
+To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else Mistral 5 Nano through Vercel's AI Gateway, which its free plan allows. That plan answers only a few calls per minute and model, so GPT-OSS 120B steps in when Nano is busy (`TRESEN_MODEL_BACKUPS`). Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
 
 ## Not there yet
 

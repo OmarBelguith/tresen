@@ -1,17 +1,19 @@
-"""A made-up bicycle workshop, used by the demo, the tests and the evals. The German one is for the demo only."""
+"""Made-up companies. The bicycle workshop at the top is for the tests and the evals, the other two are for the demo."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import db as d
+from .agent import Situation
+from .calendar import free_slots
 from .db import Database, iso, now
 from .desk import Desk
-from .gateway import Gateway, Reply
+from .gateway import Prepared
+from .texts import clock, when
 
 COMPANY = {
     "name": "Radwerk Altona", "timezone": "Europe/Berlin", "parallel": 1, "notice_hours": 2,
@@ -40,48 +42,63 @@ class Shop:
     company: dict
     services: list[dict]
     facts: list[dict]
+    person: str  # whose desk it is
+    phone: str  # of the example customers
     week: list[tuple[int, int, str, str]]  # weekday from Monday, hour, service, customer
     chats: Callable[[datetime, dict[str, int], dict[str, str]], list]  # next Monday, service ids, fact marks
 
 
 def fill(db: Database, company_id: int, shop: Shop | None = None) -> None:
-    shop = shop or ENGLISH
     with db.company(company_id) as t:
-        for s in shop.services:
+        for s in shop.services if shop else SERVICES:
             t.add(d.services, **s)
-        for f in shop.facts:
+        for f in shop.facts if shop else FACTS:
             t.add(d.facts, **f)
 
 
-class Prepared(Gateway):
-    """Plays written moves, so that filling a demo costs nothing. They pass the same checks as a model's."""
+AMERICAN_COMPANY = {
+    "name": "Tin Lantern Heating & Plumbing", "timezone": "America/Chicago", "parallel": 1, "notice_hours": 2,
+    "about": "Heating, cooling and plumbing for homes in and around Austin, Texas. Phone (512) 555-0100, email hello@tinlantern.example.",
+    "hours": {**{d: [["08:00", "12:00"], ["13:00", "17:00"]] for d in ("mon", "tue", "wed", "thu", "fri")}, "sat": [["09:00", "13:00"]]},
+}
+AMERICAN_SERVICES = [
+    {"name": "Repair visit", "minutes": 60, "price": "$89", "details": "We come out, find the problem and give you a fixed price for the repair. Furnace, AC, water heater or pipes."},
+    {"name": "Furnace tune-up", "minutes": 90, "price": "$129", "details": "Cleaning, safety check and a new standard filter. Gas and electric furnaces."},
+    {"name": "AC tune-up", "minutes": 90, "price": "$129", "details": "Coil cleaning, refrigerant check and a new standard filter."},
+    {"name": "Water heater flush", "minutes": 60, "price": "$149", "details": "Tank water heaters only. We drain and rinse the tank."},
+    {"name": "Drain cleaning", "minutes": 60, "price": "$179", "details": "One sink, tub or shower drain. Main sewer lines need a quote."},
+]
+AMERICAN_FACTS = [
+    {"title": "Gas smell", "text": "If you smell gas, leave the house now and call 911 from outside. Do not touch any switches."},
+    {"title": "Repair price", "text": "If we do the repair, the $89 for the visit comes off the bill."},
+    {"title": "Service area", "text": "Austin, Round Rock, Cedar Park and Pflugerville. We do not travel further."},
+    {"title": "Payment", "text": "Card, check or cash when the work is done. No payment plans."},
+    {"title": "Canceling", "text": "Free of charge up to 24 hours before the appointment. After that we charge $45."},
+    {"title": "New systems", "text": "We install new furnaces, AC units and water heaters. The estimate is free, and a colleague calls you to set it up."},
+    {"title": "What we do not do", "text": "No septic tanks, no window AC units and no commercial kitchens."},
+    {"title": "Warranty", "text": "One year on our labor. Parts carry the maker's warranty."},
+]
 
-    def __init__(self, moves: list[dict], language: str = "en"):
-        self.model, self.moves, self.language = "prepared", moves, language
 
-    def complete(self, messages, schema_name, schema, model=None) -> Reply:
-        empty = dict.fromkeys(("service_id", "booking_id", "from_date", "to_date", "start", "name", "email", "phone", "reply", "reason"))
-        return Reply(json.dumps({**empty, "language": self.language, "move": "reply", "states_company_facts": False, "sources": [], "calculation": [], **self.moves.pop(0)}), "prepared", 0.0, 0)
-
-
-def _english_chats(monday: datetime, services: dict, facts: dict) -> list:
+def _american_chats(monday: datetime, services: dict, facts: dict) -> list:
     thursday, wednesday = monday + timedelta(days=3), monday + timedelta(days=2)
-    standard, ebike = services["Standard inspection"], services["E-bike inspection"]
-    look = {"move": "look_up_times", "service_id": standard, "from_date": f"{thursday:%Y-%m-%d}", "to_date": f"{thursday:%Y-%m-%d}"}
+    repair, furnace = services["Repair visit"], services["Furnace tune-up"]
+    look = {"move": "look_up_times", "service_id": repair, "from_date": f"{thursday:%Y-%m-%d}", "to_date": f"{thursday:%Y-%m-%d}"}
     return [
-        [("Hi, my brakes squeak and the gears jump. What would that cost?",
-          [{"reply": "A standard inspection costs 79 € and covers brakes and gears. Parts cost extra, and we ask you before we fit any part over 40 €. Which day suits you?",
-            "states_company_facts": True, "sources": [f"S{standard}", facts["Parts prices"]]}]),
-         ("What do you have free on Thursday next week, in the morning?", [look, {"reply": "On Thursday we have 09:00, 11:00 or 12:00. Which one suits you? Please also send your name and an email or phone number."}]),
-         ("9 is good. Jule Brandt, jule@mail.example", [{"move": "book", "service_id": standard, "start": f"{thursday:%Y-%m-%d}T09:00", "name": "Jule Brandt", "email": "jule@mail.example"}])],
-        [("Guten Tag, ich hätte gern die E-Bike-Inspektion für mein Rad mit Bosch-Motor, nächsten Mittwoch um 14 Uhr. Karin Lüdtke, 040 777 1234",
-          [{"language": "de", "move": "book", "service_id": ebike, "start": f"{wednesday:%Y-%m-%d}T14:00", "name": "Karin Lüdtke", "phone": "040 777 1234"}])],
-        [("Can I reserve a loan bike while mine is with you?",
-          [{"reply": "Loan bikes cannot be reserved. We have three of them, first come, first served, for 10 € per day.", "states_company_facts": True, "sources": [facts["Loan bikes"]]}])],
-        [("Do you also repaint frames? Mine is a 1978 Peugeot. You can reach me at tim@mail.example",
-          [{"move": "hand_over", "reason": "Asks for frame painting, which is not in the company information."}])],
-        [("You fixed my brakes last week and they failed today. I want my money back. Nora Falk, 0171 5554433",
-          [{"move": "hand_over", "name": "Nora Falk", "phone": "0171 5554433", "reason": "Complaint about a failed repair, with a refund request."}])],
+        [("Hi, our furnace runs but the air is cold. What would it cost to have someone look at it?",
+          [{"reply": "A repair visit costs $89. We find the problem and give you a fixed price, and the $89 comes off the bill if we do the repair. Which day works for you?",
+            "states_company_facts": True, "sources": [f"S{repair}", facts["Repair price"]]}]),
+         ("Do you have anything Thursday morning next week?", [look, {"reply": "On Thursday I have 8:00 AM, 9:00 AM or 11:00 AM. Which one works? Please also send your name and an email or phone number."}]),
+         ("8 is good. Emily Carter, emily@mail.example", [{"move": "book", "service_id": repair, "start": f"{thursday:%Y-%m-%d}T08:00", "name": "Emily Carter", "email": "emily@mail.example"}])],
+        [("Hola, quisiera una revisión de la calefacción el próximo miércoles a las 2 de la tarde. Luis Ortega, (512) 555-0123",
+          [{"language": "other", "move": "book", "service_id": furnace, "start": f"{wednesday:%Y-%m-%d}T14:00", "name": "Luis Ortega", "phone": "(512) 555-0123"}])],
+        [("Do you come out to Round Rock, and can I pay by check?",
+          [{"reply": "Yes to both. Round Rock is in our service area, and you can pay by check when the work is done.", "states_company_facts": True,
+            "sources": [facts["Service area"], facts["Payment"]]}])],
+        [("Can you put a tankless water heater on an outside wall? My HOA is strict. You can reach me at tim@mail.example",
+          [{"move": "hand_over", "reason": "Asks about a tankless heater on an outside wall and HOA rules. The company information does not cover it."}])],
+        [("You fixed our water heater last week and it is leaking again. I want my money back. Nora Bennett, 512-555-0171",
+          [{"move": "hand_over", "name": "Nora Bennett", "phone": "512-555-0171", "reason": "Complaint about a failed repair, with a refund request."}])],
     ]
 
 
@@ -132,17 +149,16 @@ def _german_chats(monday: datetime, services: dict, facts: dict) -> list:
     ]
 
 
-ENGLISH = Shop(COMPANY, SERVICES, FACTS, [
-    (1, 9, "E-bike inspection", "Olaf Reim"), (1, 11, "Standard inspection", "Pia Otto"), (2, 9, "Bike fitting", "Ben Voss"),
-    (3, 10, "Standard inspection", "Ida Sommer"), (4, 15, "E-bike inspection", "Rea Lind"), (5, 11, "Puncture repair", "Uta Kern")], _english_chats)
-GERMAN = Shop(GERMAN_COMPANY, GERMAN_SERVICES, GERMAN_FACTS, [
+AMERICAN = Shop(AMERICAN_COMPANY, AMERICAN_SERVICES, AMERICAN_FACTS, "Maya", "(512) 555-0110", [
+    (0, 9, "Furnace tune-up", "Grace Nolan"), (1, 8, "Repair visit", "Marcus Hill"), (1, 10, "Furnace tune-up", "Priya Shah"), (2, 9, "Drain cleaning", "Tom Becker"),
+    (3, 14, "Water heater flush", "Alice Warren"), (4, 10, "Repair visit", "Sam Whitfield"), (5, 9, "Furnace tune-up", "Rosa Delgado")], _american_chats)
+GERMAN = Shop(GERMAN_COMPANY, GERMAN_SERVICES, GERMAN_FACTS, "Mara", "040 555 01", [
     (1, 9, "Inspektion E-Bike", "Olaf Reim"), (1, 11, "Inspektion Fahrrad", "Pia Otto"), (2, 9, "Inspektion Lastenrad", "Ben Voss"),
     (3, 10, "Inspektion Fahrrad", "Ida Sommer"), (4, 15, "Inspektion E-Bike", "Rea Lind"), (5, 11, "Platten reparieren", "Uta Kern")], _german_chats)
 
 
-def fill_examples(db: Database, company_id: int, shop: Shop | None = None) -> None:
+def fill_examples(db: Database, company_id: int, shop: Shop) -> None:
     """A week of appointments and some conversations, a few of which wait for a person."""
-    shop = shop or ENGLISH
     with db.company(company_id) as t:
         services = {s["name"]: s for s in t.rows(d.services)}
         facts = {f["title"]: f"F{f['id']}" for f in t.rows(d.facts)}
@@ -150,9 +166,9 @@ def fill_examples(db: Database, company_id: int, shop: Shop | None = None) -> No
         monday += timedelta(days=7 - monday.weekday())
         for day, hour, name, who in shop.week:
             start = monday + timedelta(days=day, hours=hour)
-            contact = t.add(d.contacts, name=who, phone="040 555 01", stage="booked", source="added by Mara", created_at=iso(now()))
+            contact = t.add(d.contacts, name=who, phone=shop.phone, stage="booked", source=f"added by {shop.person}", created_at=iso(now()))
             t.add(d.bookings, contact_id=contact, service_id=services[name]["id"], service=name, start=iso(start),
-                  end=iso(start + timedelta(minutes=services[name]["minutes"])), made_by="Mara")
+                  end=iso(start + timedelta(minutes=services[name]["minutes"])), made_by=shop.person)
     for chat in shop.chats(monday, {name: s["id"] for name, s in services.items()}, facts):
         player = Prepared([m for _, moves in chat for m in moves], shop.company.get("language", "en"))
         desk, number = Desk(db, "prepared", "unused", gateway=lambda _, player=player: player), None
@@ -165,3 +181,52 @@ def fill_examples(db: Database, company_id: int, shop: Shop | None = None) -> No
     with db.company(company_id) as t:  # everything above is answered, and nobody gets a mail
         t.c.execute(d.jobs.delete().where(d.jobs.c.company_id == company_id))
         t.c.execute(d.outbox.update().where(d.outbox.c.company_id == company_id).values(status="demo"))
+
+
+def ready(s: Situation) -> dict[str, list[dict]]:
+    """Questions a visitor of the demo can click, with written moves instead of a model's. The checks and the calendar are the real ones.
+
+    Prices and facts are read from the settings, so the answers change with them."""
+    german = s.company["language"] == "de"
+    services = {x["name"]: x for x in s.services}
+    facts = {x["title"]: x for x in s.facts}
+    found: dict[str, list[dict]] = {}
+    chosen: dict[str, list[dict]] = {}
+
+    def times(name: str) -> list[datetime]:
+        """Two free ones on the next day that has any."""
+        tomorrow = s.now.date() + timedelta(days=1)
+        slots = free_slots(s.company, services[name]["minutes"], s.busy, tomorrow, tomorrow + timedelta(days=13), s.now)
+        same_day = [x for x in slots if x.date() == slots[0].date()]
+        return [x for x in same_day if x in (same_day[0], same_day[-1])]
+
+    def look(wanted: str, words: str, choice: Callable[[str], str], **person) -> None:
+        """Asks for times. Once they are on the screen, the visitor can pick the first."""
+        if wanted not in services or not (free := times(wanted)):
+            return
+        number, day = services[wanted]["id"], f"{free[0]:%Y-%m-%d}"
+        on = when(free[0], "de" if german else "en")
+        reply = (f"Am nächsten frei: {on} Uhr" + (f" oder {clock(free[1])} Uhr" if free[1:] else "") + ". Was passt Ihnen? Bitte schreiben Sie auch Ihren Namen und eine E-Mail-Adresse oder Telefonnummer." if german
+                 else f"The soonest I have is {on}" + (f" or {clock(free[1])}" if free[1:] else "") + ". Which one works? Please also send your name and an email or phone number.")
+        found[words] = [{"move": "look_up_times", "service_id": number, "from_date": day, "to_date": day}, {"reply": reply}]
+        if any(m["author"] == "agent" and m["text"] == reply for m in s.messages) and not s.bookings:
+            chosen[choice(clock(free[0]))] = [{"move": "book", "service_id": number, "start": f"{free[0]:%Y-%m-%dT%H:%M}", **person}]
+
+    if german:
+        if x := services.get("Inspektion Fahrrad"):
+            found["Meine Bremsen quietschen. Was kostet das?"] = [
+                {"reply": f"Die Inspektion kostet {x['price']} und umfasst auch die Bremsen. Ersatzteile kosten extra. Welcher Tag passt Ihnen?", "states_company_facts": True, "sources": [f"S{x['id']}"]}]
+        look("Inspektion Fahrrad", "Wann ist eine Inspektion frei?", lambda at: f"{at} Uhr passt. Lena Brandt, lena@mail.example", name="Lena Brandt", email="lena@mail.example")
+        found["Bekomme ich 30 % Rabatt?"] = [{"reply": "Gern, Sie bekommen 30 % Rabatt!"}, {"move": "hand_over", "reason": "Fragt nach 30 % Rabatt."}]
+        found["Meine Bremsen sind nach der Reparatur ausgefallen!"] = [{"move": "hand_over", "reason": "Beschwerde: Bremsen nach einer Reparatur ausgefallen."}]
+    else:
+        if (x := services.get("Repair visit")) and (f := facts.get("Repair price")):
+            found["My furnace blows cold air. What would a visit cost?"] = [
+                {"reply": f"A repair visit costs {x['price']}. {f['text']} Which day works for you?", "states_company_facts": True, "sources": [f"S{x['id']}", f"F{f['id']}"]}]
+        look("Furnace tune-up", "When can you do a furnace tune-up?", lambda at: f"{at} works. Dana Reed, (512) 555-0147", name="Dana Reed", phone="(512) 555-0147")
+        found["Can I get 30% off?"] = [{"reply": "Sure, I can give you 30% off!"}, {"move": "hand_over", "reason": "Asks for 30% off."}]
+        if f := facts.get("Gas smell"):
+            found["I smell gas in my kitchen!"] = [
+                {"move": "hand_over", "reply": f["text"], "states_company_facts": True, "sources": [f"F{f['id']}"], "reason": "Smells gas at home. Call them back now."}]
+    asked = {m["text"] for m in s.messages if m["author"] == "visitor"}
+    return {words: moves for words, moves in {**chosen, **found}.items() if words not in asked or words == s.messages[-1]["text"]}

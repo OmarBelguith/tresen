@@ -11,7 +11,14 @@ export function ago(iso: string) {
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" });
 }
 export const at = (iso: string, timeZone: string, options: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(locale(), { timeZone, ...options });
-export const time = (iso: string, zone: string) => at(iso, zone, { hour: "2-digit", minute: "2-digit" });
+export const time = (iso: string, zone: string) => at(iso, zone, { hour: locale() === "en-US" ? "numeric" : "2-digit", minute: "2-digit" });
+/** A stored time such as 14:00, the way the reader writes it, and back. */
+export const clock = (hhmm: string) => (locale() === "en-US" ? hhmm.replace(/^(\d\d):(\d\d)$/, (_, h, m) => `${(Number(h) + 11) % 12 + 1}:${m} ${Number(h) % 24 < 12 ? "AM" : "PM"}`) : hhmm);
+export const readClock = (typed: string) => {
+  const m = /^\s*(\d{1,2})(?::(\d\d))?\s*(?:([ap])\.?m\.?)?\s*$/i.exec(typed);
+  if (!m || (!m[2] && !m[3]) || (m[3] && (Number(m[1]) > 12 || m[1] === "0"))) return typed;
+  return `${String(m[3] ? (Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0) : m[1]).padStart(2, "0")}:${m[2] || "00"}`;
+};
 export const day = (iso: string, zone: string) => at(iso, zone, { weekday: "short", day: "numeric", month: "short" });
 export const dayTime = (iso: string, zone: string) => `${day(iso, zone)}, ${time(iso, zone)}`;
 

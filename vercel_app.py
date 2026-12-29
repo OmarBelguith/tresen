@@ -11,6 +11,7 @@ env = os.environ
 secret = env["TRESEN_SECRET"]
 host = env.get("VERCEL_PROJECT_PRODUCTION_URL" if env.get("VERCEL_ENV") == "production" else "VERCEL_BRANCH_URL", "localhost")
 env.setdefault("TRESEN_URL", "https://" + host)
+env.setdefault("TRESEN_DEMO_USD_PER_DAY", "0.90")
 own_key = bool(env.get("TRESEN_MODEL_KEY"))  # OpenRouter, unless TRESEN_MODEL_URL says otherwise
 if not own_key:
     env["TRESEN_MODEL_URL"] = "https://ai-gateway.vercel.sh/v1"
