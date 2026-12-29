@@ -138,7 +138,7 @@ Each time, choose exactly one move:
 - change_booking: moves one of the visitor's bookings. Needs booking_id, and start, from the free times, chosen by the visitor.
 - cancel_booking: only when the visitor clearly asks to cancel. Needs booking_id.
 - reply: text for the visitor, in reply.
-- hand_over: a person takes over. Say why in reason. The visitor is told so automatically.
+- hand_over: a person takes over. Say why in reason{reason_in}. The visitor is told so automatically.
 With book, change_booking, cancel_booking and hand_over, reply is null unless something else is still open: then it holds only that, and never repeats the booking or the handover.
 If the visitor wants several bookings, such as two services or two bikes, book the first one, and in reply ask about the next one or say which of its times are free. Never leave it unmentioned.
 
@@ -196,7 +196,7 @@ def system_prompt(s: Situation) -> str:
     contact = ", ".join(f"{k}: {s.contact[k]}" for k in ("name", "email", "phone") if s.contact.get(k)) or "none yet"
     return INSTRUCTIONS.format(company=s.company["name"], about=s.company["about"] or "-", now=f"{s.now:%A %Y-%m-%d %H:%M}",
                                hours=describe_hours(s.company["hours"]), closed=_closed(s), services=_services(s), facts=_facts(s), contact=contact,
-                               booking=_booking(s))
+                               booking=_booking(s), reason_in={"de": ", in German", "fr": ", in French"}.get(s.company.get("language"), ""))  # the team reads it
 
 
 def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:

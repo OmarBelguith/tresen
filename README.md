@@ -75,7 +75,7 @@ The chat on your website is one line, shown on the *Front desk* page:
 
 An existing contact form can post to `/api/public/your-company/leads` with `name`, `email`, `phone` and `message`.
 
-For development: `pip install -e ".[dev]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file. The team's dashboard is in [ui](ui), made with React and shadcn/ui, and its build is part of the repository.
+For development: `pip install -e ".[dev]"`, `uvicorn --factory tresen.app:create_app --reload`, `pytest`. Without `TRESEN_DB` it uses a SQLite file. The team's dashboard is in [ui](ui), made with React and shadcn/ui, and its build is part of the repository. It speaks English and German; every German text is in [de.ts](ui/src/lib/de.ts), and the build fails when one is missing.
 
 ## Hosting it for others
 

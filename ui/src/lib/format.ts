@@ -1,15 +1,16 @@
+import { locale, t } from "./i18n";
 import type { Contact } from "./api";
 
-export const person = (c: Pick<Contact, "name" | "email" | "phone">) => c.name || c.email || c.phone || "Visitor";
+export const person = (c: Pick<Contact, "name" | "email" | "phone">) => c.name || c.email || c.phone || t("Visitor");
 
 export function ago(iso: string) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  if (s < 60) return t("now");
+  if (s < 3600) return t("{n}m", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("{n}h", { n: Math.floor(s / 3600) });
+  return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" });
 }
-export const at = (iso: string, timeZone: string, options: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-GB", { timeZone, ...options });
+export const at = (iso: string, timeZone: string, options: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString(locale(), { timeZone, ...options });
 export const time = (iso: string, zone: string) => at(iso, zone, { hour: "2-digit", minute: "2-digit" });
 export const day = (iso: string, zone: string) => at(iso, zone, { weekday: "short", day: "numeric", month: "short" });
 export const dayTime = (iso: string, zone: string) => `${day(iso, zone)}, ${time(iso, zone)}`;

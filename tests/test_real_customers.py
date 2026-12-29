@@ -1,6 +1,8 @@
 """What a company needs before its customers' data goes in: erasing, switching off, passwords, the chat's own language."""
 
+import re
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -126,3 +128,24 @@ def test_the_demo_speaks_the_visitors_language(db, desk, language, name):
         assert sorted(x["status"] for x in c.get(f"/api/c/{company['id']}/inbox").json()) == ["agent"] * 3 + ["waiting"] * 2
         assert all(not m["detail"].get("stopped") for m in rows(db, company["id"], d.messages))
         assert len(rows(db, company["id"], d.bookings)) == len(demo.GERMAN.week) + 2
+
+
+def test_the_team_reads_reasons_in_its_language(db, desk, shop, script):
+    script.plan({"reply": "Hello!"}, {"reply": "Hello!"})
+    desk.answer(shop, desk.start(shop, "Hello"))
+    change(db, language="de")
+    desk.answer(shop, desk.start(shop, "Hello"))
+    assert ["Say why in reason, in German." in asked[0]["content"] for asked in script.asked] == [False, True]
+
+
+# Only a visitor sees these, or nobody who uses the dashboard.
+NOT_FOR_THE_TEAM = ("This chat link", "That is a lot of messages", "That was a bit fast", "Please enter an email", "Unknown status", "Unknown stage")
+
+
+def test_the_dashboard_has_german_for_what_the_server_says():
+    german = Path("ui/src/lib/de.ts").read_text().split("export const fromServer")[1]
+    source = "\n".join(p.read_text() for p in Path("tresen").glob("*.py"))
+    said = re.findall(r'(?:Refused|BadHours|ModelUnavailable|SlotTaken)\("([^"]+)"|HTTPException\(\d+, "([^"]+)"|reason="([^"]+)"', source)
+    texts = {next(filter(None, x)) for x in said}
+    assert len(texts) > 30
+    assert [x for x in sorted(texts) if f'"{x}"' not in german and not x.startswith(NOT_FOR_THE_TEAM)] == []

@@ -1,3 +1,4 @@
+import { told } from "./i18n";
 import { createContext, use } from "react";
 
 export type Mode = "off" | "draft" | "live";
@@ -32,7 +33,7 @@ export async function api<T = unknown>(path: string, method = "GET", body?: unkn
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const first = Array.isArray(data.detail) ? data.detail[0] : null;
-    throw new ApiError(first ? `${first.loc.filter((x: unknown) => x !== "body").join(" ")}: ${first.msg}` : data.detail || "The server did not answer.", r.status);
+    throw new ApiError(first ? `${first.loc.filter((x: unknown) => x !== "body").join(" ")}: ${first.msg}` : told(data.detail || "The server did not answer."), r.status);
   }
   return data;
 }

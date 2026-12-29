@@ -25,7 +25,7 @@ Mistral hosts data in the EU by default. Switch off training in its admin panel.
 ## In Tresen, on the *Front desk* page
 
 - **Agent: Draft.** Your team approves every answer. *Off* stops the AI at once, and messages go to your team.
-- **Language of the chat window.** The notice that an AI answers is shown in this language and cannot be removed.
+- **Language of the chat window.** The notice that an AI answers is shown in this language and cannot be removed. Reasons for a handover are then written in this language too. Each teammate picks English or German for the dashboard in their own menu; it starts in the language of their browser.
 - **Link to your privacy policy.** Shown at the top of the chat.
 - **Erase people after.** For example 30 days after their last message or appointment. This cannot be undone.
 
