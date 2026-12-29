@@ -315,12 +315,21 @@ class _Desk:
         return self._reply(move) if move.move != "reply" and (move.reply or "").strip() else None
 
     def _other_wish(self, move: Move) -> str:
-        """Another service that came up in this chat and is not booked, so that a confirmation does not pass over it."""
+        """Another service the visitor brought up and has not booked, so that a confirmation does not pass over it.
+
+        Visitors rarely write the full name, so a word that only this service has is enough when the chat names it in full."""
         if move.move != "book":
             return ""
         booked = {move.service_id, *(b["service_id"] for b in self.s.bookings)}
         chat = "\n".join(m["text"] for m in self.s.messages).casefold()
-        return next((x["name"] for x in self.s.services if x["id"] not in booked and x["name"].casefold() in chat), "")
+        words = {x["id"]: set(re.findall(r"\w{4,}", x["name"].casefold())) for x in self.s.services}
+        said = set(re.findall(r"\w{4,}", self.said.casefold()))
+
+        def meant(x: dict) -> bool:
+            own = words[x["id"]].difference(*(w for number, w in words.items() if number != x["id"]))
+            return x["name"].casefold() in self.said.casefold() or (x["name"].casefold() in chat and bool(own & said))
+
+        return next((x["name"] for x in self.s.services if x["id"] not in booked and meant(x)), "")
 
     def _book(self, move: Move) -> str | None:
         service = self.service(move.service_id)

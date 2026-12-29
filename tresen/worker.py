@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import logging
 import smtplib
+import ssl
 import threading
 from datetime import timedelta
 from email.message import EmailMessage
+from functools import partial
 from urllib.parse import unquote, urlsplit
+
+import sqlalchemy as sa
 
 from . import db as d
 from .db import Database, NotFound
@@ -15,6 +19,7 @@ from .desk import Desk
 
 log = logging.getLogger(__name__)
 MAX_TRIES = 5
+TIDY_EVERY = 3600  # seconds
 
 
 class Mailer:
@@ -28,10 +33,11 @@ class Mailer:
         message["From"], message["To"], message["Subject"] = self.sender, to, subject
         message.set_content(text)
         secure = self.url.scheme == "smtps"
-        kind = smtplib.SMTP_SSL if secure else smtplib.SMTP
-        with kind(self.url.hostname, self.url.port or (465 if secure else 587), timeout=20) as server:
+        checked = ssl.create_default_context()  # smtplib does not check the server's certificate by itself
+        address = self.url.hostname, self.url.port or (465 if secure else 587)
+        with smtplib.SMTP_SSL(*address, timeout=20, context=checked) if secure else smtplib.SMTP(*address, timeout=20) as server:
             if not secure and self.url.hostname not in ("localhost", "127.0.0.1", "mail"):
-                server.starttls()
+                server.starttls(context=checked)
             if self.url.username:
                 server.login(unquote(self.url.username), unquote(self.url.password or ""))
             server.send_message(message)
@@ -42,6 +48,7 @@ class Worker:
         self.db, self.desk, self.mailer = db, desk, mailer
         self.stopping = threading.Event()
         self.threads = [threading.Thread(target=self._loop, daemon=True) for _ in range(threads)]
+        self.threads.append(threading.Thread(target=self._tidy_loop, daemon=True))
 
     def start(self) -> None:
         for thread in self.threads:
@@ -61,6 +68,24 @@ class Worker:
                 worked = False
             if not worked:
                 self.stopping.wait(0.5)
+
+    def _tidy_loop(self) -> None:
+        while not self.stopping.is_set():
+            try:
+                self.tidy()
+            except Exception:
+                log.exception("tidy")
+            self.stopping.wait(TIDY_EVERY)
+
+    def tidy(self) -> None:
+        """Erase what is past its date. One company's trouble must not keep the others' data."""
+        with self.db.shared() as c:
+            limited = c.scalars(sa.select(d.companies.c.id).where(d.companies.c.keep_days > 0)).all()
+        for task in [self.db.erase_old_demos, *(partial(self.desk.forget_old_contacts, i) for i in limited)]:
+            try:
+                task()
+            except Exception:
+                log.exception("tidy")
 
     def answer_now(self, company_id: int, conversation_id: int) -> bool:
         """For hosts without background work: the visitor's own request does the job."""

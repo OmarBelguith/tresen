@@ -1,12 +1,25 @@
 const slug = location.pathname.split("/")[2], key = `tresen:${slug}`, $ = (id) => document.getElementById(id);
 if (location.hash.length > 10) { localStorage.setItem(key, location.hash.slice(1)); history.replaceState(null, "", location.pathname); }
+const TEXTS = {
+  en: { notice: "An AI assistant answers first. A person can take over at any time.", privacy: "Privacy policy", write: "Write a message", send: "Send", writing: "Writing…",
+    with_team: "Your message is with the team. You can leave this page and come back.", failed: "That did not work. Please try again.", fast: "That was a bit fast. Please wait a moment.",
+    many: "We cannot take this message right now. A colleague will get back to you." },
+  de: { notice: "Hier antwortet zuerst eine KI. Ein Mensch kann jederzeit übernehmen.", privacy: "Datenschutz", write: "Nachricht schreiben", send: "Senden", writing: "Schreibt …",
+    with_team: "Ihre Nachricht ist beim Team. Sie können diese Seite verlassen und später wiederkommen.", failed: "Das hat nicht geklappt. Bitte versuchen Sie es noch einmal.",
+    fast: "Das war etwas schnell. Bitte warten Sie einen Moment.", many: "Wir können diese Nachricht gerade nicht annehmen. Jemand aus dem Team meldet sich bei Ihnen." },
+  fr: { notice: "Une IA répond en premier. Une personne peut prendre le relais à tout moment.", privacy: "Confidentialité", write: "Écrire un message", send: "Envoyer", writing: "Écrit…",
+    with_team: "Votre message est transmis à l'équipe. Vous pouvez quitter cette page et revenir.", failed: "Cela n'a pas fonctionné. Veuillez réessayer.",
+    fast: "C'était un peu rapide. Veuillez patienter un instant.", many: "Nous ne pouvons pas recevoir ce message pour le moment. Un collègue vous répondra." },
+};
+const PROBLEMS = { 409: "many", 429: "fast" };
+let words = TEXTS.en;
 let token = localStorage.getItem(key), shown = "", wait = 1500, answering = null;
 
 async function call(path, body) {
   const headers = { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) };
   const r = await fetch(`/api/public/${slug}${path}`, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
   const data = await r.json();
-  if (!r.ok) throw Object.assign(new Error(typeof data.detail === "string" ? data.detail : "That did not work."), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(PROBLEMS[r.status] ? words[PROBLEMS[r.status]] : words.failed), { status: r.status });
   return data;
 }
 
@@ -21,7 +34,7 @@ function show(chat) {
     p.append(m.text);
     return p;
   });
-  const state = chat.typing ? "Writing…" : chat.with_team ? "Your message is with the team. You can leave this page and come back." : "";
+  const state = chat.typing ? words.writing : chat.with_team ? words.with_team : "";
   if (state) rows.push(Object.assign(document.createElement("p"), { className: "state", textContent: state }));
   $("messages").replaceChildren(...rows);
   $("messages").scrollTop = 1e9;
@@ -51,4 +64,10 @@ $("write").onsubmit = async (event) => {
   button.disabled = false; $("text").focus();
 };
 $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("write").requestSubmit(); } };
-call("").then((c) => { $("company").textContent = c.name; document.title = c.name; }).catch((e) => { $("problem").textContent = e.message; });
+call("").then((c) => {
+  words = TEXTS[c.language] || TEXTS.en;
+  document.documentElement.lang = c.language; document.title = $("company").textContent = c.name;
+  $("notice").textContent = words.notice; $("text").placeholder = words.write; $("text").ariaLabel = words.write; $("send").ariaLabel = words.send;
+  if (c.privacy_url) Object.assign($("privacy"), { href: c.privacy_url, textContent: words.privacy, hidden: false });
+  shown = "";
+}).catch((e) => { $("problem").textContent = e.message; });

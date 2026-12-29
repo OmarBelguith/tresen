@@ -326,6 +326,18 @@ def test_a_second_wish_is_not_left_unmentioned(db, desk, shop, script, services,
     assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith(heard)
 
 
+@pytest.mark.parametrize("asked, reply, booked, ending", [
+    ("What is included in the e-bike inspection?", "It includes a standard inspection.", "E-bike inspection", "just write here."),
+    ("An inspection and a fitting please.", "We have the standard inspection and the bike fitting.", "Standard inspection", "Bike fitting is not booked yet. If you'd like that too, just tell me."),
+])
+def test_only_the_visitors_own_wishes_count(db, desk, shop, script, services, asked, reply, booked, ending):
+    script.plan({"reply": reply}, {"move": "book", "service_id": services[booked], "start": "2027-01-12T10:00", **NAME})
+    number = ask(desk, shop, asked)
+    desk.visitor_writes(shop, number, "Tuesday at 10 please. Jule Brandt, jule@mail.example")
+    desk.answer(shop, number)
+    assert last(db, shop)["text"].startswith("You're booked") and last(db, shop)["text"].endswith(ending)
+
+
 def test_it_answers_in_the_visitors_language(db, desk, shop, script, services):
     script.plan({"language": "de", "reply": "Ich kann Ihnen das gerne sagen, bitte haben Sie Geduld mit mir."}, {"language": "de", "reply": "Happy to help. Which day would you like?"},
                 {"language": "de", "move": "book", "service_id": services["Standard inspection"], "start": "2027-01-12T10:00", **NAME})

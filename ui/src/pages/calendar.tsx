@@ -25,9 +25,12 @@ function useNow(zone: string) {
   return now;
 }
 
+let shown = mondayOf(new Date()); // the week stays when the person looks at another page
+
 export function Calendar() {
   const { company } = useDesk(), mine = useMine(), now = useNow(company.timezone);
-  const [monday, setMonday] = useState(() => mondayOf(new Date()));
+  const [monday, show] = useState(shown);
+  const setMonday = (next: Date) => { shown = next; show(next); };
   const { data } = useQuery({
     queryKey: ["calendar", company.id, isoDay(monday)], queryFn: () => mine<Week>(`/calendar?start=${isoDay(monday)}`), refetchInterval: 3000, placeholderData: keepPreviousData,
   });

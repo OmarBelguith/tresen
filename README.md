@@ -65,7 +65,7 @@ $EDITOR .env              # add TRESEN_MODEL_KEY
 docker compose up -d --build
 ```
 
-Open http://localhost:8000 and create your company. Put a reverse proxy with HTTPS in front before you use it on a real website, and set `TRESEN_URL` to the public address.
+Open http://localhost:8000 and create your company. Before you use it on a real website, read [Before real customers write to it](docs/real-customers.md): HTTPS, backups, automatic deletion and what a privacy policy needs.
 
 The chat on your website is one line, shown on the *Front desk* page:
 
@@ -83,7 +83,7 @@ Set `TRESEN_SIGNUPS=open` and each company can create its own account. Companies
 
 ### A public demo
 
-`TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
+`TRESEN_DEMOS_PER_DAY=30` adds a button that gives each visitor a made-up workshop of their own for 24 hours, in German if their browser is. A demo can spend at most $0.03 on the model and sends no email, so 30 demos cost at most $0.90 a day.
 
 To run the demo on Vercel, connect the repository and a Neon database, and set `TRESEN_SECRET` and `TRESEN_DEMOS_PER_DAY`. [vercel_app.py](vercel_app.py) does the rest. Models run through OpenRouter if you set `TRESEN_MODEL_KEY`, or else Mistral 5 Nano through Vercel's AI Gateway, which its free plan allows. That plan answers only a few calls per minute and model, so GPT-OSS 120B steps in when Nano is busy (`TRESEN_MODEL_BACKUPS`). Vercel stops the app between requests, so follow-ups and email do not run there: use Docker for real companies.
 
@@ -92,10 +92,10 @@ To run the demo on Vercel, connect the repository and a Neon database, and set `
 - Phone calls, WhatsApp and SMS
 - Reading replies that arrive by email; visitors continue through a link
 - Google and Outlook calendars
-- Billing, single sign-on and password reset
-- Database migrations between versions
+- Billing, single sign-on and a "forgot password" email
+- Database changes between versions beyond new columns, which are added at the start
 - Rate limits shared between several server processes
 
-What visitors write is sent to the model provider you choose. Contacts can be erased with everything they wrote.
+What visitors write is sent to the model provider you choose. Contacts can be erased with everything they wrote, by hand or after a set number of days.
 
 MIT licence.

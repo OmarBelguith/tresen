@@ -39,6 +39,10 @@ _TEXTS = {
         "en": " Please leave an email address or phone number here so they can reach you.",
         "de": " Hinterlassen Sie hier bitte eine E-Mail-Adresse oder Telefonnummer, damit wir Sie erreichen.",
         "fr": " Laissez ici une adresse e-mail ou un numéro de téléphone pour que nous puissions vous joindre."},
+    "by_ai": {
+        "en": "This message was written by an AI assistant.",
+        "de": "Diese Nachricht hat ein KI-Assistent geschrieben.",
+        "fr": "Ce message a été rédigé par un assistant IA."},
     "followup": {
         "en": "Hello {name},\n\nyou wrote to {company} recently. Is there anything we can still help with? You can continue here:\n{link}\n\n"
               "This is the only reminder we send.",

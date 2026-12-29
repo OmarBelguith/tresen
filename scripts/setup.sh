@@ -9,8 +9,12 @@ cat > .env <<ENV
 POSTGRES_PASSWORD=$(random)
 TRESEN_DB_PASSWORD=$(random)
 TRESEN_SECRET=$(random)
+# opens the backups. Keep a copy somewhere else: without it they are lost
+TRESEN_BACKUP_PASSWORD=$(random)
 # the address people reach this server at
 TRESEN_URL=http://localhost:8000
+# for "docker compose --profile https up -d": the domain that points to this server, for example desk.example.com
+TRESEN_DOMAIN=
 # "first": one company creates its account, then sign-up closes. "open": a hosted service for many companies
 TRESEN_SIGNUPS=first
 # any server with an OpenAI-style chat API
