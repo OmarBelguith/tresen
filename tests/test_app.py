@@ -165,7 +165,7 @@ def test_pages_load_and_only_the_chat_can_be_embedded(client, shop):
     assert "frame-ancestors 'none'" in client.get("/").headers["content-security-policy"]
     assert "frame-ancestors *" in client.get("/chat/radwerk-altona").headers["content-security-policy"]
     assert client.get("/chat/nobody").status_code == 404
-    for path in ("/web/app.js", "/web/app.css", "/web/chat.js", "/widget.js", "/healthz"):
+    for path in ("/web/app/app.js", "/web/app/index.css", "/web/app/licenses.md", "/web/chat.js", "/widget.js", "/healthz"):
         assert client.get(path).status_code == 200
 
 

@@ -2,7 +2,7 @@
 (() => {
   const me = document.currentScript;
   const chat = new URL(`/chat/${encodeURIComponent(me.dataset.company)}`, me.src);
-  const color = me.dataset.color || "#1f3a5f";
+  const color = me.dataset.color || "#1f5fe0";
   const place = "position:fixed;right:20px;z-index:2147483000;";
   const frame = document.createElement("iframe");
   frame.title = me.dataset.label || "Chat";

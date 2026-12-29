@@ -182,7 +182,10 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         response.headers["Referrer-Policy"] = "no-referrer"
         framing = "*" if path.startswith("/chat/") else "'none'"
         if not path.startswith("/api/docs"):
-            response.headers["Content-Security-Policy"] = f"default-src 'self'; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
+            styles = " 'unsafe-inline'" if path == "/" else ""  # the dashboard's component library adds style elements
+            response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self'{styles}; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
+        if path.startswith("/web/") or path == "/":
+            response.headers["Cache-Control"] = "no-cache"  # ask each time, so that an update shows at once
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         if path.startswith("/api/public/") and path.endswith("/leads"):
@@ -519,7 +522,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.get("/")
     def home():
-        return FileResponse(WEB / "index.html")
+        return FileResponse(WEB / "app" / "index.html")
 
     app.mount("/web", StaticFiles(directory=WEB))
     return app
