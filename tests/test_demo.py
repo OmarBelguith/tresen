@@ -144,6 +144,7 @@ def test_the_demo_counts_use_but_no_one(db, desk, script, capsys):
         assert c.get("/api/public-demo/tidy").status_code == 200
     said = capsys.readouterr().out
     assert '"linkedin": {"busy": 1, "clicked": 1, "first_screen": 1, "hand_over": 1, "opened": 1, "reply": 1, "tried": 1, "typed": 2}' in said
+    assert "demo companies 2 others 0" in said
     assert '"other": {"opened": 1}' in said and "Zoe" not in said and "spam" not in said
 
 
@@ -152,3 +153,23 @@ def test_nothing_is_counted_without_the_demo(client, db):
     assert client.get("/api/public-demo/tidy").status_code == 404
     with db.shared() as c:
         assert c.execute(sa.select(d.demo_counts)).all() == []
+
+
+def test_a_demo_server_never_gives_out_real_accounts(db, desk):
+    """Not even when all demos are over and nobody is left in the database: a real account sets its own AI limit."""
+    c = TestClient(create_app(db, desk, work=False, demo_usd=1, inline=True), headers={"x-tresen": "1"})
+    form = {"name": "Eve", "company": "Eve Inc", "email": "eve@mail.example", "password": "long enough 12"}
+    assert c.post("/api/signup", json=form).status_code == 403
+    c.post("/api/demo")
+    with db.shared() as connection:
+        connection.execute(d.companies.update().values(demo_until="2020-01-01T00:00:00.000000Z"))
+    db.erase_old_demos()
+    assert c.post("/api/signup", json=form).status_code == 403
+
+
+def test_no_demo_is_found_by_its_name(db, desk):
+    """The first one too, or strangers would write into it."""
+    c = TestClient(create_app(db, desk, work=False, demo_usd=1, inline=True), headers={"x-tresen": "1"})
+    c.post("/api/demo")
+    slug = c.get("/api/me").json()["companies"][0]["slug"]
+    assert len(slug.rpartition("-")[2]) == 16 and c.get("/api/public/" + slug.rpartition("-")[0]).status_code == 404

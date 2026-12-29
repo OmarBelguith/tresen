@@ -130,7 +130,9 @@ class Lead(BaseModel):
 def create_company(db: Database, name: str, owner_id: int, **values) -> int:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))).strip("-")[:40] or "company"
     with db.shared() as c:
-        if c.scalar(sa.select(d.companies.c.id).where(d.companies.c.slug == slug)):
+        if values.get("demo_until"):
+            slug += "-" + secrets.token_hex(8)  # nobody should find a stranger's demo by its name
+        elif c.scalar(sa.select(d.companies.c.id).where(d.companies.c.slug == slug)):
             slug += "-" + secrets.token_hex(3)
         company_id = c.execute(d.companies.insert().values(slug=slug, name=name, created_at=iso(now()), **{"hours": WEEK, **values})).inserted_primary_key[0]
         c.execute(d.members.insert().values(company_id=company_id, user_id=owner_id, role="owner"))
@@ -285,6 +287,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
             raise HTTPException(404, "Not found.")
         db.erase_old_demos(at_most=200)
         with db.shared() as c:
+            known_demos, others = (c.scalar(sa.select(sa.func.count()).select_from(d.companies).where(x)) for x in (d.companies.c.demo_until != "", d.companies.c.demo_until == ""))
+            print("demo companies", known_demos, "others", others, flush=True)  # others should be 0
             rows = c.execute(sa.select(d.demo_counts).order_by(d.demo_counts.c.day, d.demo_counts.c.source, d.demo_counts.c.what)).mappings().all()
         days: dict[str, dict] = {}
         for r in rows:
@@ -297,7 +301,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     def signup(body: SignUp, request: Request, response: Response):
         if not sign_ins.allows(address(request)):
             raise HTTPException(429, "Too many tries. Please wait five minutes.")
-        if not may_sign_up():
+        if demos or not may_sign_up():  # a demo server has no accounts again whenever all its demos are over
             raise HTTPException(403, "Ask the owner of this front desk for an account.")
         if body.timezone not in available_timezones():
             raise Refused("Unknown time zone.")
