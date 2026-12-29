@@ -1,20 +1,24 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpenIcon, BotIcon, BuildingIcon, CheckIcon, ClockIcon, CodeIcon, CopyIcon, ExternalLinkIcon, GaugeIcon, type LucideIcon, MailWarningIcon, PenLineIcon, PlusIcon, Trash2Icon, UsersIcon, WrenchIcon, ZapIcon } from "lucide-react";
+import { BookOpenIcon, BotIcon, BuildingIcon, CheckIcon, ClockIcon, CodeIcon, CopyIcon, ExternalLinkIcon, GaugeIcon, type LucideIcon, KeyRoundIcon, MailWarningIcon, MoreHorizontalIcon, PenLineIcon, PlusIcon, PowerOffIcon, ShieldCheckIcon, Trash2Icon, UsersIcon, WrenchIcon, ZapIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Face, useChange } from "@/components/bits";
+import { Sure } from "@/components/sure";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { type Settings, type Teammate, useDesk, useMine } from "@/lib/api";
+import { api, type Settings, type Teammate, useDesk, useMine } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const DAYS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 const SECTIONS: [string, string, LucideIcon][] = [
   ["agent", "Agent", BotIcon], ["company", "Company", BuildingIcon], ["services", "Services", WrenchIcon], ["answers", "Answers", BookOpenIcon],
-  ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
+  ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["privacy", "Privacy", ShieldCheckIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
 ];
-const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "cap_usd", "services", "facts"] as const;
+const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "cap_usd", "services", "facts", "language", "privacy_url", "keep_days"] as const;
 /** The part a person can change, and with it the test for unsaved changes. */
 const picked = (s: Settings) => Object.fromEntries(SAVED.map((k) => [k, s[k]]));
 
@@ -27,6 +31,7 @@ export function Setup() {
     const fresh = await mine<Settings>("/settings");
     client.setQueryData(["settings", company.id], fresh); setS(fresh); toast.success("Saved");
   }));
+  const [asking, setAsking] = useState(false);
   const changed = !!s && !!settings.data && JSON.stringify(picked(s)) !== JSON.stringify(picked(settings.data));
   useEffect(() => {
     if (!changed) return;
@@ -38,6 +43,7 @@ export function Setup() {
 
   const set = (part: Partial<Settings>) => setS({ ...s, ...part });
   const jump = (key: string) => document.getElementById(`s-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const before = settings.data?.keep_days || Infinity, erasesMore = s.keep_days > 0 && s.keep_days < before;
   const used = s.cap_usd ? Math.min(100, (s.spent_usd / s.cap_usd) * 100) : 100;
 
   return (
@@ -56,11 +62,12 @@ export function Setup() {
         </nav>
         <div className="thin-scroll min-w-0 flex-1 overflow-y-auto bg-canvas/50">
           <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
-          <form id="setup" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}><fieldset disabled={company.role !== "owner"} className="space-y-4">
+          <form id="setup" onSubmit={(e) => { e.preventDefault(); if (erasesMore) setAsking(true); else save.mutate(); }}><fieldset disabled={company.role !== "owner"} className="space-y-4">
             {!s.mail_ready && <p className="flex gap-2.5 rounded-xl bg-ask px-4 py-3 text-ask-foreground"><MailWarningIcon className="mt-0.5 size-4 shrink-0" />No mail server is connected, so confirmations and follow-ups are not emailed.{s.unsent_mails ? ` ${s.unsent_mails} were not sent.` : ""}</p>}
 
             <Section id="agent" title="What may the agent do?">
-              <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="What may the agent do?">
+              <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="What may the agent do?">
+                <Choice icon={PowerOffIcon} title="Off" on={s.mode === "off"} pick={() => set({ mode: "off" })}>The agent does nothing. Every message goes straight to your team.</Choice>
                 <Choice icon={PenLineIcon} title="Draft" on={s.mode === "draft"} pick={() => set({ mode: "draft" })}>The agent prepares every answer and booking. Your team approves each one.</Choice>
                 <Choice icon={ZapIcon} title="Live" on={s.mode === "live"} pick={() => set({ mode: "live" })}>The agent answers and books by itself. It hands over when it is unsure.</Choice>
               </div>
@@ -69,6 +76,10 @@ export function Setup() {
             <Section id="company" title="Company">
               <Field label="Name"><Input required maxLength={120} value={s.name} onChange={(e) => set({ name: e.target.value })} /></Field>
               <Field label="About" hint="What you do, where you are, how to reach you."><Textarea rows={3} maxLength={1000} value={s.about} onChange={(e) => set({ about: e.target.value })} /></Field>
+              <Field label="Language of the chat window" hint="The agent answers in the language a customer writes in.">
+                <Select value={s.language} onValueChange={(language: Settings["language"]) => set({ language })}><SelectTrigger className="w-full sm:w-56"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="en">English</SelectItem><SelectItem value="de">Deutsch</SelectItem><SelectItem value="fr">Français</SelectItem></SelectContent></Select>
+              </Field>
             </Section>
 
             <Section id="services" title="Services" text="What people can book.">
@@ -116,8 +127,17 @@ export function Setup() {
                 <Field label="Follow up after silence" hint="One email to people who asked but did not book. 0 turns it off."><Unit unit="hours"><Input type="number" min={0} max={720} required value={s.followup_hours} onChange={(e) => set({ followup_hours: Number(e.target.value) })} /></Unit></Field>
               </div>
             </Section>
+
+            <Section id="privacy" title="Privacy" text="Visitors always see that an AI answers first.">
+              <Field label="Link to your privacy policy" hint={s.privacy_url ? "Shown at the top of the chat." : "Add it before you put the chat on your website."}><Input type="url" pattern="https?://\S+" placeholder="https://" maxLength={500} value={s.privacy_url} onChange={(e) => set({ privacy_url: e.target.value.trim() })} /></Field>
+              <Field label="Erase people after" hint="Counted from their last message or appointment. Everything about them is erased for good. 0 keeps them until you erase them."><Unit unit="days"><Input type="number" min={0} max={3650} required value={s.keep_days} onChange={(e) => set({ keep_days: Number(e.target.value) })} /></Unit></Field>
+            </Section>
           </fieldset></form>
-          <Website s={s} /><Team />
+          <Website s={s} /><Team /><Password />
+          <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent>
+            <AlertDialogHeader><AlertDialogTitle>Erase people after {s.keep_days} days?</AlertDialogTitle><AlertDialogDescription>Everyone without a message or appointment in the last {s.keep_days} days is erased within the hour, and later ones as they reach that age. This cannot be undone.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Back</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => save.mutate()}>Save and erase</AlertDialogAction></AlertDialogFooter>
+          </AlertDialogContent></AlertDialog>
           </div>
         </div>
       </div>
@@ -193,7 +213,7 @@ function Typed<T>({ value, show, read, onChange, ...props }: { value: T; show: (
 }
 
 function Website({ s }: { s: Settings }) {
-  const snippet = `<script src="${s.url}/widget.js" data-company="${s.slug}" async></script>`;
+  const snippet = `<script src="${s.url}/widget.js" data-company="${s.slug}"${{ en: "", de: ' data-label="Fragen? Chat"', fr: ' data-label="Une question ?"' }[s.language]} async></script>`;
   return (
     <Section id="website" title="On your website" text="Paste this before the closing body tag.">
       <div className="flex items-center gap-2 rounded-lg bg-[oklch(0.24_0.03_264)] p-2 pl-4 text-white"><code className="thin-scroll min-w-0 flex-1 overflow-x-auto py-1.5 text-xs whitespace-nowrap">{snippet}</code>
@@ -207,11 +227,20 @@ function Team() {
   const team = useQuery({ queryKey: ["team", company.id], queryFn: () => mine<Teammate[]>("/team") });
   const [f, setF] = useState({ name: "", email: "" }), [secret, setSecret] = useState<{ name: string; password: string } | null>(null);
   const add = useChange(() => mine<{ password: string }>("/team", "POST", f).then(({ password }) => { setSecret({ name: f.name, password }); setF({ name: "", email: "" }); }));
+  const reset = useChange((m: Teammate) => mine<{ password: string }>(`/team/${m.id}/password`, "POST").then(({ password }) => setSecret({ name: m.name, password })));
+  const remove = useChange((m: Teammate) => mine(`/team/${m.id}`, "DELETE"));
   return (
     <Section id="team" title="Team">
       <ul className="divide-y rounded-lg border">
         {team.data?.map((m) => <li key={m.id} className="flex items-center gap-3 px-3 py-2.5"><Face of={{ ...m, phone: "" }} className="size-8 text-[11px]" /><span className="min-w-0 flex-1"><b className="block truncate font-medium">{m.name}</b>{!company.demo_until && <span className="block truncate text-xs text-muted-foreground">{m.email}</span>}</span>
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{m.role === "owner" ? "Owner" : "Staff"}</span></li>)}
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{m.role === "owner" ? "Owner" : "Staff"}</span>
+          {company.role === "owner" && m.role !== "owner" && (
+            <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label={`More for ${m.name}`}><MoreHorizontalIcon /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <Sure title={`New password for ${m.name}?`} text="The old one stops working and they are signed out everywhere." yes="Make a new password" onYes={() => reset.mutate(m)}><DropdownMenuItem onSelect={(e) => e.preventDefault()}><KeyRoundIcon />New password</DropdownMenuItem></Sure>
+                <Sure title={`Remove ${m.name}?`} text="They are signed out at once and cannot come back in." yes="Remove" onYes={() => remove.mutate(m)}><DropdownMenuItem variant="destructive" onSelect={(e) => e.preventDefault()}><Trash2Icon />Remove</DropdownMenuItem></Sure>
+              </DropdownMenuContent></DropdownMenu>
+          )}</li>)}
       </ul>
       {secret && <p role="status" className="rounded-lg bg-good px-3 py-2.5 text-good-foreground">Give {secret.name} this password. It is shown only once: <code className="font-semibold select-all">{secret.password}</code></p>}
       {company.role === "owner" && !company.demo_until && (
@@ -221,6 +250,22 @@ function Team() {
           <Button variant="outline" disabled={add.isPending}><PlusIcon />Add teammate</Button>
         </form>
       )}
+    </Section>
+  );
+}
+
+function Password() {
+  const { me, company } = useDesk(), blank = { old: "", new: "" }, [f, setF] = useState(blank);
+  const change = useChange(() => api("/password", "POST", f), () => { setF(blank); toast.success("Your password is changed. Other devices are signed out."); });
+  if (company.demo_until) return null;
+  return (
+    <Section id="password" title="Your password">
+      <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); change.mutate(); }}>
+        <input type="email" autoComplete="username" value={me.email} readOnly hidden />
+        <Input required aria-label="Current password" placeholder="Current password" type="password" autoComplete="current-password" value={f.old} onChange={(e) => setF({ ...f, old: e.target.value })} className="min-w-40 flex-1" />
+        <Input required minLength={10} aria-label="New password" placeholder="New, at least 10 characters" type="password" autoComplete="new-password" value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} className="min-w-40 flex-1" />
+        <Button variant="outline" disabled={change.isPending}>Change</Button>
+      </form>
     </Section>
   );
 }

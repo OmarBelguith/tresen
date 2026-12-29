@@ -58,6 +58,13 @@ def close_session(db: Database, token: str) -> None:
         c.execute(d.sessions.delete().where(d.sessions.c.token_hash == _hash(token)))
 
 
+def set_password(db: Database, user_id: int, password: str, keep: str = "") -> None:
+    """Signs the person out everywhere, except in the session `keep`."""
+    with db.shared() as c:
+        c.execute(d.users.update().where(d.users.c.id == user_id).values(password=hash_password(password)))
+        c.execute(d.sessions.delete().where(d.sessions.c.user_id == user_id, d.sessions.c.token_hash != _hash(keep)))
+
+
 def user_of(db: Database, token: str) -> dict | None:
     with db.shared() as c:
         row = c.execute(sa.select(d.users.c.id, d.users.c.name, d.users.c.email).join(d.sessions, d.sessions.c.user_id == d.users.c.id)

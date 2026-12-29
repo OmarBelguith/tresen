@@ -101,15 +101,20 @@ function CompanyMenu() {
   );
 }
 
+const AGENT = {
+  live: ["Agent is live", "It answers and books by itself."], draft: ["Agent writes drafts", "Your team approves every answer."], off: ["Agent is off", "Messages go straight to your team."],
+};
+
 function AgentCard() {
   const { company } = useDesk(), live = company.mode === "live";
+  const [title, text] = AGENT[company.mode];
   return (
     <a href="#/setup" className="hidden rounded-lg border bg-background/70 p-3 shadow-xs transition-colors hover:bg-background lg:block">
       <span className="flex items-center gap-2 font-medium">
-        <span className="relative flex size-2"><i className={cn("absolute size-full rounded-full opacity-60", live && "animate-ping bg-good-solid")} /><i className={cn("relative size-2 rounded-full", live ? "bg-good-solid" : "bg-ask-solid")} /></span>
-        {live ? "Agent is live" : "Agent writes drafts"}
+        <span className="relative flex size-2"><i className={cn("absolute size-full rounded-full opacity-60", live && "animate-ping bg-good-solid")} /><i className={cn("relative size-2 rounded-full", live ? "bg-good-solid" : company.mode === "off" ? "bg-muted-foreground/50" : "bg-ask-solid")} /></span>
+        {title}
       </span>
-      <span className="mt-1 block text-xs text-muted-foreground">{live ? "It answers and books by itself." : "Your team approves every answer."}</span>
+      <span className="mt-1 block text-xs text-muted-foreground">{text}</span>
     </a>
   );
 }

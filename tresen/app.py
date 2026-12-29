@@ -88,7 +88,10 @@ class Settings(BaseModel):
     closed: list[str] = Field([], max_length=400)
     parallel: int = Field(ge=1, le=50)
     notice_hours: int = Field(ge=0, le=720)
-    mode: str = Field(pattern="^(draft|live)$")
+    mode: str = Field(pattern="^(off|draft|live)$")
+    language: str = Field("en", pattern="^(en|de|fr)$")
+    privacy_url: str = Field("", max_length=500, pattern=r"^(https?://\S+)?$")
+    keep_days: int = Field(0, ge=0, le=3650)
     followup_hours: int = Field(ge=0, le=720)
     cap_usd: float = Field(ge=0, le=10_000)
     services: list[Service] = Field(max_length=60)
@@ -98,6 +101,11 @@ class Settings(BaseModel):
 class Teammate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: str
+
+
+class NewPassword(BaseModel):
+    old: str
+    new: str
 
 
 class Message(BaseModel):
@@ -121,12 +129,16 @@ def create_company(db: Database, name: str, owner_id: int, **values) -> int:
         return company_id
 
 
+def check_new_password(password: str) -> None:
+    if len(password) < auth.MIN_PASSWORD:
+        raise Refused(f"Use at least {auth.MIN_PASSWORD} characters for the password.")
+
+
 def create_user(db: Database, name: str, email: str, password: str) -> int:
     email = email.strip().lower()
     if not EMAIL.fullmatch(email):
         raise Refused("That is not an email address.")
-    if len(password) < auth.MIN_PASSWORD:
-        raise Refused(f"Use at least {auth.MIN_PASSWORD} characters for the password.")
+    check_new_password(password)
     with db.shared() as c:
         if c.scalar(sa.select(d.users.c.id).where(d.users.c.email == email)):
             raise Refused("There is already an account with this email address.")
@@ -239,10 +251,11 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
             recent = c.scalar(sa.select(sa.func.count()).select_from(d.companies).where(d.companies.c.demo_until > iso(now() + timedelta(hours=DEMO_HOURS - 24))))
         if recent >= demos_per_day:
             raise HTTPException(429, "Today's demos are used up. Please come back tomorrow.")
+        shop = demo.GERMAN if request.headers.get("accept-language", "").lower().startswith("de") else demo.ENGLISH
         user_id = create_user(db, "Mara", f"demo-{secrets.token_hex(8)}@demo.example", secrets.token_urlsafe(16))
-        company_id = create_company(db, owner_id=user_id, **demo.COMPANY | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
-        demo.fill(db, company_id)
-        demo.fill_examples(db, company_id)
+        company_id = create_company(db, owner_id=user_id, **shop.company | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
+        demo.fill(db, company_id, shop)
+        demo.fill_examples(db, company_id, shop)
         remember(response, auth.open_session(db, user_id))
         return {"ok": True}
 
@@ -273,6 +286,18 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     def signout(request: Request, response: Response):
         auth.close_session(db, request.cookies.get(COOKIE, ""))
         response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.post("/api/password")
+    def change_password(body: NewPassword, request: Request, who: dict = Depends(user)):
+        if not sign_ins.allows(who["email"]):
+            raise HTTPException(429, "Too many tries. Please wait five minutes.")
+        with db.shared() as c:
+            stored = c.scalar(sa.select(d.users.c.password).where(d.users.c.id == who["id"]))
+        if not auth.check_password(body.old, stored):
+            raise Refused("The current password is wrong.")
+        check_new_password(body.new)
+        auth.set_password(db, who["id"], body.new, keep=request.cookies.get(COOKIE, ""))
         return {"ok": True}
 
     @app.get("/api/me")
@@ -431,6 +456,32 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
             c.execute(d.members.insert().values(company_id=company_id, user_id=user_id, role="staff"))
         return {"password": password}
 
+    def colleague(company_id: int, number: int) -> dict:
+        """Someone an owner may manage: staff of this company, never another owner."""
+        if auth.role_in(db, number, company_id) != "staff":
+            raise HTTPException(404, "Not found.")
+        with db.shared() as c:
+            return dict(c.execute(sa.select(d.users.c.id, d.users.c.name).where(d.users.c.id == number)).mappings().one())
+
+    @app.post("/api/c/{company_id}/team/{number}/password")
+    def reset_password(company_id: int, number: int, who: dict = Depends(owner)):
+        mate, password = colleague(company_id, number), secrets.token_urlsafe(12)
+        auth.set_password(db, number, password)
+        with db.company(company_id) as t:
+            t.note(who["name"], "reset_password", of=mate["name"])
+        return {"password": password}
+
+    @app.delete("/api/c/{company_id}/team/{number}")
+    def remove_teammate(company_id: int, number: int, who: dict = Depends(owner)):
+        mate = colleague(company_id, number)
+        with db.shared() as c:
+            c.execute(d.members.delete().where(d.members.c.company_id == company_id, d.members.c.user_id == number))
+            c.execute(d.sessions.delete().where(d.sessions.c.user_id == number))
+            c.execute(d.users.delete().where(d.users.c.id == number, d.users.c.id.not_in(sa.select(d.members.c.user_id))))
+        with db.company(company_id) as t:
+            t.note(who["name"], "remove_teammate", of=mate["name"])
+        return {"ok": True}
+
     @app.get("/api/c/{company_id}/log")
     def activity(company_id: int, _: dict = Depends(member)):
         with db.company(company_id) as t:
@@ -440,7 +491,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     def company_by(slug: str) -> dict:
         with db.shared() as c:
-            row = c.execute(sa.select(d.companies.c.id, d.companies.c.name).where(d.companies.c.slug == slug)).mappings().first()
+            row = c.execute(sa.select(d.companies.c.id, d.companies.c.name, d.companies.c.language, d.companies.c.privacy_url).where(d.companies.c.slug == slug)).mappings().first()
         if row is None:
             raise HTTPException(404, "Not found.")
         return dict(row)
@@ -455,7 +506,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.get("/api/public/{slug}")
     def hello(slug: str):
-        return {"name": company_by(slug)["name"]}
+        company = company_by(slug)
+        return {k: company[k] for k in ("name", "language", "privacy_url")}
 
     @app.post("/api/public/{slug}/chats")
     def new_chat(slug: str, body: Message, request: Request):

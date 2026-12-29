@@ -15,6 +15,7 @@ services:
   app:
     build: .
     environment:
+      FORWARDED_ALLOW_IPS: 127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16  # the proxy in front says who is asking, for the rate limits
       TRESEN_DB: postgresql+psycopg://tresen:${TRESEN_DB_PASSWORD}@db/tresen
       TRESEN_SECRET: ${TRESEN_SECRET:?run scripts/setup.sh first}
       TRESEN_URL: ${TRESEN_URL:-http://localhost:8000}
@@ -32,5 +33,33 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+  backup:  # an encrypted copy every day. See docs/real-customers.md
+    image: postgres:17  # the same version as the database, and with openssl
+    entrypoint: ["bash", "/backup.sh"]
+    command: ["daily"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TRESEN_BACKUP_PASSWORD: ${TRESEN_BACKUP_PASSWORD:?add it to .env, see scripts/setup.sh}
+      TRESEN_BACKUP_DAYS: ${TRESEN_BACKUP_DAYS:-14}
+    volumes:
+      - ./scripts/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  https:  # docker compose --profile https up -d
+    image: caddy:2-alpine
+    profiles: ["https"]
+    command: caddy reverse-proxy --from ${TRESEN_DOMAIN:-localhost} --to app:8000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+    restart: unless-stopped
 volumes:
   data:
+  certificates:

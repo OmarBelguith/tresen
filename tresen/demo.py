@@ -1,8 +1,10 @@
-"""A made-up bicycle workshop, used by the demo, the tests and the evals."""
+"""A made-up bicycle workshop, used by the demo, the tests and the evals. The German one is for the demo only."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -33,43 +35,40 @@ FACTS = [
 ]
 
 
-def fill(db: Database, company_id: int) -> None:
+@dataclass
+class Shop:
+    company: dict
+    services: list[dict]
+    facts: list[dict]
+    week: list[tuple[int, int, str, str]]  # weekday from Monday, hour, service, customer
+    chats: Callable[[datetime, dict[str, int], dict[str, str]], list]  # next Monday, service ids, fact marks
+
+
+def fill(db: Database, company_id: int, shop: Shop | None = None) -> None:
+    shop = shop or ENGLISH
     with db.company(company_id) as t:
-        for s in SERVICES:
+        for s in shop.services:
             t.add(d.services, **s)
-        for f in FACTS:
+        for f in shop.facts:
             t.add(d.facts, **f)
 
 
 class Prepared(Gateway):
     """Plays written moves, so that filling a demo costs nothing. They pass the same checks as a model's."""
 
-    def __init__(self, moves: list[dict]):
-        self.model, self.moves = "prepared", moves
+    def __init__(self, moves: list[dict], language: str = "en"):
+        self.model, self.moves, self.language = "prepared", moves, language
 
     def complete(self, messages, schema_name, schema, model=None) -> Reply:
         empty = dict.fromkeys(("service_id", "booking_id", "from_date", "to_date", "start", "name", "email", "phone", "reply", "reason"))
-        return Reply(json.dumps({**empty, "language": "en", "move": "reply", "states_company_facts": False, "sources": [], "calculation": [], **self.moves.pop(0)}), "prepared", 0.0, 0)
+        return Reply(json.dumps({**empty, "language": self.language, "move": "reply", "states_company_facts": False, "sources": [], "calculation": [], **self.moves.pop(0)}), "prepared", 0.0, 0)
 
 
-def fill_examples(db: Database, company_id: int) -> None:
-    """A week of appointments and five conversations, two of which wait for a person."""
-    with db.company(company_id) as t:
-        services = {s["name"]: s for s in t.rows(d.services)}
-        facts = {f["title"]: f"F{f['id']}" for f in t.rows(d.facts)}
-        monday = datetime.now(ZoneInfo(COMPANY["timezone"])).replace(hour=0, minute=0, second=0, microsecond=0)
-        monday += timedelta(days=7 - monday.weekday())
-        t.c.execute(d.companies.update().where(d.companies.c.id == company_id).values(closed=[]))
-        for day, hour, name, who in [(1, 9, "E-bike inspection", "Olaf Reim"), (1, 11, "Standard inspection", "Pia Otto"), (2, 9, "Bike fitting", "Ben Voss"),
-                                     (3, 10, "Standard inspection", "Ida Sommer"), (4, 15, "E-bike inspection", "Rea Lind"), (5, 11, "Puncture repair", "Uta Kern")]:
-            start = monday + timedelta(days=day, hours=hour)
-            contact = t.add(d.contacts, name=who, phone="040 555 01", stage="booked", source="added by Mara", created_at=iso(now()))
-            t.add(d.bookings, contact_id=contact, service_id=services[name]["id"], service=name, start=iso(start),
-                  end=iso(start + timedelta(minutes=services[name]["minutes"])), made_by="Mara")
+def _english_chats(monday: datetime, services: dict, facts: dict) -> list:
     thursday, wednesday = monday + timedelta(days=3), monday + timedelta(days=2)
-    standard, ebike = services["Standard inspection"]["id"], services["E-bike inspection"]["id"]
+    standard, ebike = services["Standard inspection"], services["E-bike inspection"]
     look = {"move": "look_up_times", "service_id": standard, "from_date": f"{thursday:%Y-%m-%d}", "to_date": f"{thursday:%Y-%m-%d}"}
-    chats = [
+    return [
         [("Hi, my brakes squeak and the gears jump. What would that cost?",
           [{"reply": "A standard inspection costs 79 € and covers brakes and gears. Parts cost extra, and we ask you before we fit any part over 40 €. Which day suits you?",
             "states_company_facts": True, "sources": [f"S{standard}", facts["Parts prices"]]}]),
@@ -84,8 +83,78 @@ def fill_examples(db: Database, company_id: int) -> None:
         [("You fixed my brakes last week and they failed today. I want my money back. Nora Falk, 0171 5554433",
           [{"move": "hand_over", "name": "Nora Falk", "phone": "0171 5554433", "reason": "Complaint about a failed repair, with a refund request."}])],
     ]
-    for chat in chats:
-        player = Prepared([m for _, moves in chat for m in moves])
+
+
+GERMAN_COMPANY = {
+    **COMPANY, "language": "de",
+    "about": "Fahrradwerkstatt am Beispielweg 12, 22765 Hamburg. Telefon 040 5550 123, E-Mail hallo@radwerk.example.",
+}
+GERMAN_SERVICES = [
+    {"name": "Inspektion Fahrrad", "minutes": 60, "price": "75 €", "details": "Bremsen, Schaltung, Reifen, Schrauben und Licht. Ersatzteile kosten extra."},
+    {"name": "Inspektion E-Bike", "minutes": 90, "price": "95 €", "details": "Wie beim Fahrrad, dazu Akkuprüfung und Software-Update. Nur Motoren von Bosch und Shimano."},
+    {"name": "Inspektion Lastenrad", "minutes": 90, "price": "95 €", "details": "Nur Lastenräder mit zwei Rädern. Nicht für Lastenräder mit Motor, dafür bitte vorher nachfragen."},
+    {"name": "Platten reparieren", "minutes": 30, "price": "18 € plus Schlauch", "details": "Sie können darauf warten."},
+    {"name": "Bremsen einstellen", "minutes": 30, "price": "25 €", "details": "Neue Beläge kosten extra."},
+]
+GERMAN_FACTS = [
+    {"title": "Abgabe und Abholung", "text": "Sie können das Rad bis zu 30 Minuten vor dem Termin abgeben. Wir rufen an, wenn es fertig ist, meistens am selben Tag."},
+    {"title": "Zahlung", "text": "Karte, bar und PayPal. Keine Ratenzahlung."},
+    {"title": "Ersatzteile", "text": "Ein Schlauch kostet 8 €, eine neue Kette ab 25 €, ein Satz Bremsbeläge ab 12 €. Bei Teilen über 40 € fragen wir vor dem Einbau."},
+    {"title": "Größere Reparaturen", "text": "Rechnen wir nach Zeit ab, 72 € pro Stunde. Ab 150 € bekommen Sie vorher einen verbindlichen Kostenvoranschlag."},
+    {"title": "E-Bike-Motoren", "text": "Wir arbeiten nur an E-Bikes mit Motoren von Bosch und Shimano, nicht an anderen Marken."},
+    {"title": "Räder aus anderen Läden", "text": "Wir reparieren auch Räder, die nicht bei uns gekauft wurden, auch aus dem Internet."},
+    {"title": "Leihräder", "text": "Wir haben drei Leihräder für 10 € pro Tag. Man kann sie nicht reservieren."},
+    {"title": "Absagen", "text": "Bis 24 Stunden vor dem Termin kostenlos. Danach berechnen wir 20 €."},
+    {"title": "Was wir nicht reparieren", "text": "Motorroller, E-Scooter und Lastenräder mit mehr als zwei Rädern."},
+    {"title": "Garantie", "text": "12 Monate auf unsere Arbeit. Bei Problemen nach einer Reparatur bitte Rad und Rechnung mitbringen."},
+]
+
+
+def _german_chats(monday: datetime, services: dict, facts: dict) -> list:
+    thursday, wednesday = monday + timedelta(days=3), monday + timedelta(days=2)
+    bike, ebike = services["Inspektion Fahrrad"], services["Inspektion E-Bike"]
+    look = {"move": "look_up_times", "service_id": bike, "from_date": f"{thursday:%Y-%m-%d}", "to_date": f"{thursday:%Y-%m-%d}"}
+    return [
+        [("Moin, meine Bremsen quietschen und die Schaltung springt. Was kostet das ungefähr?",
+          [{"reply": "Die Inspektion kostet 75 € und umfasst auch Bremsen und Schaltung. Ersatzteile kosten extra, bei Teilen über 40 € fragen wir vorher. Welcher Tag passt Ihnen?",
+            "states_company_facts": True, "sources": [f"S{bike}", facts["Ersatzteile"]]}]),
+         ("Was ist nächste Woche Donnerstagvormittag frei?", [look, {"reply": "Am Donnerstag sind 09:00, 11:00 und 12:00 Uhr frei. Was passt Ihnen? Bitte schreiben Sie mir auch Ihren Namen und eine E-Mail-Adresse oder Telefonnummer."}]),
+         ("9 Uhr ist gut. Jule Brandt, jule@mail.example", [{"move": "book", "service_id": bike, "start": f"{thursday:%Y-%m-%d}T09:00", "name": "Jule Brandt", "email": "jule@mail.example"}])],
+        [("Hello, I'd like the e-bike inspection next Wednesday at 14:00. It has a Bosch motor. Karin Dale, 040 777 1234",
+          [{"language": "en", "move": "book", "service_id": ebike, "start": f"{wednesday:%Y-%m-%d}T14:00", "name": "Karin Dale", "phone": "040 777 1234"}])],
+        [("Macht ihr auch E-Bikes mit Brose-Motor? Das Rad ist aus dem Internet.",
+          [{"reply": "Leider nein. Wir arbeiten nur an E-Bikes mit Motoren von Bosch und Shimano. Dass das Rad aus dem Internet ist, wäre kein Problem.",
+            "states_company_facts": True, "sources": [facts["E-Bike-Motoren"], facts["Räder aus anderen Läden"]]}])],
+        [("Können Sie einen alten Stahlrahmen neu lackieren? Peugeot von 1978. Sie erreichen mich unter tim@mail.example",
+          [{"move": "hand_over", "reason": "Fragt nach einer Rahmenlackierung. Dazu steht nichts in den Angaben der Firma."}])],
+        [("Letzte Woche haben Sie meine Bremsen repariert, heute sind sie ausgefallen. Ich möchte mein Geld zurück. Nora Falk, 0171 5554433",
+          [{"move": "hand_over", "name": "Nora Falk", "phone": "0171 5554433", "reason": "Beschwerde nach einer Reparatur, möchte das Geld zurück."}])],
+    ]
+
+
+ENGLISH = Shop(COMPANY, SERVICES, FACTS, [
+    (1, 9, "E-bike inspection", "Olaf Reim"), (1, 11, "Standard inspection", "Pia Otto"), (2, 9, "Bike fitting", "Ben Voss"),
+    (3, 10, "Standard inspection", "Ida Sommer"), (4, 15, "E-bike inspection", "Rea Lind"), (5, 11, "Puncture repair", "Uta Kern")], _english_chats)
+GERMAN = Shop(GERMAN_COMPANY, GERMAN_SERVICES, GERMAN_FACTS, [
+    (1, 9, "Inspektion E-Bike", "Olaf Reim"), (1, 11, "Inspektion Fahrrad", "Pia Otto"), (2, 9, "Inspektion Lastenrad", "Ben Voss"),
+    (3, 10, "Inspektion Fahrrad", "Ida Sommer"), (4, 15, "Inspektion E-Bike", "Rea Lind"), (5, 11, "Platten reparieren", "Uta Kern")], _german_chats)
+
+
+def fill_examples(db: Database, company_id: int, shop: Shop | None = None) -> None:
+    """A week of appointments and some conversations, a few of which wait for a person."""
+    shop = shop or ENGLISH
+    with db.company(company_id) as t:
+        services = {s["name"]: s for s in t.rows(d.services)}
+        facts = {f["title"]: f"F{f['id']}" for f in t.rows(d.facts)}
+        monday = datetime.now(ZoneInfo(shop.company["timezone"])).replace(hour=0, minute=0, second=0, microsecond=0)
+        monday += timedelta(days=7 - monday.weekday())
+        for day, hour, name, who in shop.week:
+            start = monday + timedelta(days=day, hours=hour)
+            contact = t.add(d.contacts, name=who, phone="040 555 01", stage="booked", source="added by Mara", created_at=iso(now()))
+            t.add(d.bookings, contact_id=contact, service_id=services[name]["id"], service=name, start=iso(start),
+                  end=iso(start + timedelta(minutes=services[name]["minutes"])), made_by="Mara")
+    for chat in shop.chats(monday, {name: s["id"] for name, s in services.items()}, facts):
+        player = Prepared([m for _, moves in chat for m in moves], shop.company.get("language", "en"))
         desk, number = Desk(db, "prepared", "unused", gateway=lambda _, player=player: player), None
         for words, _ in chat:
             if number is None:

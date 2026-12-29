@@ -1,8 +1,9 @@
 import { createContext, use } from "react";
 
+export type Mode = "off" | "draft" | "live";
 export type Status = "agent" | "waiting" | "person" | "closed";
 export type Stage = "new" | "talking" | "booked" | "won" | "lost";
-export type Company = { id: number; name: string; slug: string; mode: "draft" | "live"; timezone: string; demo_until: string; role: "owner" | "staff" };
+export type Company = { id: number; name: string; slug: string; mode: Mode; timezone: string; demo_until: string; role: "owner" | "staff" };
 export type Me = { id: number; name: string; email: string; companies: Company[] };
 export type Contact = { id: number; name: string; email: string; phone: string; stage: Stage; notes: string; source: string; created_at: string; conversation?: number | null };
 export type Detail = { move?: string; sources?: string[]; stopped?: string[]; objections?: string[]; approved_by?: string; name?: string };
@@ -16,7 +17,7 @@ export type Fact = { id?: number; title: string; text: string };
 export type Week = { hours: Record<string, [string, string][]>; closed: string[]; services: (Service & { id: number })[]; bookings: (Booking & { contact: Contact })[] };
 export type Settings = {
   name: string; slug: string; url: string; about: string; timezone: string; hours: Record<string, string[][]>; closed: string[]; parallel: number; notice_hours: number;
-  mode: "draft" | "live"; followup_hours: number; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
+  mode: Mode; language: "en" | "de" | "fr"; privacy_url: string; keep_days: number; followup_hours: number; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
 };
 export type Teammate = { id: number; name: string; email: string; role: string };
 
