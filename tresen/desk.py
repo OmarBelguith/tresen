@@ -8,6 +8,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import sqlalchemy as sa
+
 from . import db as d
 from .agent import EMAIL, PHONE, Decision, Situation, as_json, decide, from_json
 from .calendar import free_slots
@@ -50,9 +52,10 @@ class Desk:
     def start(self, company_id: int, message: str, channel: str = "chat", name: str = "", email: str = "", phone: str = "") -> int:
         at = iso(self.clock())
         with self.db.company(company_id) as t:
+            language = t.profile()["language"]
             contact_id = t.add(d.contacts, name=name.strip()[:120], email=email.strip()[:200], phone=phone.strip()[:60], source=channel,
                                created_at=at)
-            conversation_id = t.add(d.conversations, contact_id=contact_id, channel=channel, updated_at=at)
+            conversation_id = t.add(d.conversations, contact_id=contact_id, channel=channel, language=language, updated_at=at)
         self.visitor_writes(company_id, conversation_id, message)
         return conversation_id
 
@@ -94,9 +97,12 @@ class Desk:
             with self.db.company(company_id) as t:
                 conversation = t.one(d.conversations, conversation_id)
                 situation, seen = self._situation(t, conversation)
+                switched_off = t.profile()["mode"] == "off"
             if conversation["status"] != "agent" or not situation.messages or situation.messages[-1]["author"] != "visitor":
                 return
             try:
+                if switched_off:
+                    raise ModelUnavailable("The AI is switched off.")
                 decision = decide(situation, self.gateway(company_id), self.checks)
             except CapReached:
                 decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up.")
@@ -213,7 +219,7 @@ class Desk:
         t.change(d.conversations, conversation["id"], updated_at=iso(at))
         contact, company = t.one(d.contacts, conversation["contact_id"]), t.profile()
         if (mail or conversation["channel"] == "form" or author == "person") and contact["email"]:
-            self._mail(t, contact, company, f"{words}\n\n{self.link(company, conversation['id'])}")
+            self._mail(t, contact, company, "\n\n".join([words, self.link(company, conversation["id"]), *([text("by_ai", conversation["language"])] if author == "agent" else [])]))
         wants_followup = company["followup_hours"] and contact["email"] and not conversation["followed_up"]
         if wants_followup and author == "agent" and t.one(d.conversations, conversation["id"])["status"] == "agent":
             t.schedule("followup", conversation["id"], d.now() + timedelta(hours=company["followup_hours"]))
@@ -297,14 +303,36 @@ class Desk:
     def forget_contact(self, company_id: int, contact_id: int, person: str) -> None:
         """Erase a person and everything they wrote."""
         with self.db.company(company_id) as t:
-            t.one(d.contacts, contact_id)
-            for c in t.rows(d.conversations, d.conversations.c.contact_id == contact_id):
-                t.remove(d.messages, d.messages.c.conversation_id == c["id"])
-                t.unschedule("answer", c["id"])
-                t.unschedule("followup", c["id"])
-            for m in t.rows(d.outbox, d.outbox.c.contact_id == contact_id):
-                t.unschedule("mail", m["id"])
-            for table in (d.bookings, d.outbox, d.conversations):
-                t.remove(table, table.c.contact_id == contact_id)
-            t.remove(d.contacts, d.contacts.c.id == contact_id)
+            t.lock()
+            self._forget(t, contact_id)
             t.note(person, "forget_contact")
+
+    def _forget(self, t: Company, contact_id: int) -> None:
+        t.one(d.contacts, contact_id)
+        for c in t.rows(d.conversations, d.conversations.c.contact_id == contact_id):
+            t.remove(d.messages, d.messages.c.conversation_id == c["id"])
+            t.remove(d.log, d.log.c.detail["conversation"].as_integer() == c["id"])  # its reasons can quote the visitor
+            t.unschedule("answer", c["id"])
+            t.unschedule("followup", c["id"])
+        for m in t.rows(d.outbox, d.outbox.c.contact_id == contact_id):
+            t.unschedule("mail", m["id"])
+        for table in (d.bookings, d.outbox, d.conversations):
+            t.remove(table, table.c.contact_id == contact_id)
+        t.remove(d.contacts, d.contacts.c.id == contact_id)
+
+    def forget_old_contacts(self, company_id: int) -> int:
+        """Erase everyone with no message and no appointment within the company's `keep_days`."""
+        with self.db.company(company_id) as t:
+            t.lock()
+            days = t.profile()["keep_days"]
+            if not days:
+                return 0
+            limit = iso(self.clock() - timedelta(days=days))
+            wrote = sa.select(d.conversations.c.contact_id).where(d.conversations.c.company_id == t.id, d.conversations.c.updated_at >= limit)
+            comes = sa.select(d.bookings.c.contact_id).where(d.bookings.c.company_id == t.id, d.bookings.c.end >= limit)
+            old = t.rows(d.contacts, d.contacts.c.created_at < limit, d.contacts.c.id.not_in(wrote), d.contacts.c.id.not_in(comes))
+            for contact in old:
+                self._forget(t, contact["id"])
+            if old:
+                t.note("Tresen", "forget_old_contacts", people=len(old), days=days)
+            return len(old)

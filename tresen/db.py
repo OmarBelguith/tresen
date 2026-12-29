@@ -42,6 +42,7 @@ companies = sa.Table(
     col("about", default=""), col("timezone", default="Europe/Berlin"), col("hours", Json, {}), col("closed", Json, []), col("parallel", Int, 1),
     col("notice_hours", Int, 2), col("mode", default="draft"), col("followup_hours", Int, 0), col("cap_usd", sa.Float, 5.0),
     col("demo_until", default=""),  # a throwaway company of the public demo
+    col("language", default="en"), col("privacy_url", default=""), col("keep_days", Int, 0),  # 0: until someone erases them
     sa.Column("created_at", Text, nullable=False))
 users = sa.Table(
     "users", meta, _id(), sa.Column("email", Text, unique=True, nullable=False), sa.Column("name", Text, nullable=False),
@@ -187,8 +188,20 @@ class Database:
             if self.postgres:
                 c.execute(sa.text("SELECT pg_advisory_xact_lock(0)"))  # two servers starting together
             meta.create_all(c)
+            self._add_new_columns(c)
             if self.postgres:
                 self._separate_companies(c)
+
+    def _add_new_columns(self, c: sa.Connection) -> None:
+        """A database made by an older version gets the columns it lacks. They have a default, so the older version keeps working too."""
+        there = sa.inspect(c).get_multi_columns()
+        for table in meta.sorted_tables:
+            names = {x["name"] for x in there[(None, table.name)]}
+            for column in table.columns:
+                if column.name not in names:
+                    kind = column.type.compile(self.engine.dialect)
+                    default = sa.literal(column.default.arg, column.type).compile(self.engine, compile_kwargs={"literal_binds": True})
+                    c.execute(sa.text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {kind} NOT NULL DEFAULT {default}'))
 
     def _separate_companies(self, c: sa.Connection) -> None:
         if c.scalar(sa.text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user")):
