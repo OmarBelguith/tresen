@@ -74,7 +74,7 @@ def test_chat_language_and_privacy_link(client, db, shop):
     s = client.get(f"/api/c/{shop}/settings").json()
     url = f"/api/c/{shop}/settings"
     assert client.put(url, json={**s, "language": "de", "privacy_url": "https://radwerk.example/datenschutz", "keep_days": 30}).status_code == 200
-    assert client.get("/api/public/radwerk-altona").json() == {"name": "Radwerk Altona", "language": "de", "privacy_url": "https://radwerk.example/datenschutz"}
+    assert client.get("/api/public/radwerk-altona").json() == {"name": "Radwerk Altona", "language": "de", "privacy_url": "https://radwerk.example/datenschutz", "ready": []}
     assert client.put(url, json={**s, "privacy_url": "javascript:alert(1)"}).status_code == 422
     assert client.put(url, json={**s, "keep_days": -1}).status_code == 422
 
@@ -119,15 +119,15 @@ def test_an_older_database_gets_the_new_columns(db, shop):
     again.engine.dispose()
 
 
-@pytest.mark.parametrize("language, name", [("de-DE,de;q=0.9", "Inspektion Fahrrad"), ("en-GB", "Standard inspection")])
+@pytest.mark.parametrize("language, name", [("de-DE,de;q=0.9", "Inspektion Fahrrad"), ("en-US", "Repair visit")])
 def test_the_demo_speaks_the_visitors_language(db, desk, language, name):
-    with TestClient(create_app(db, desk, work=False, demos=5), headers={"x-tresen": "1", "accept-language": language}) as c:
+    with TestClient(create_app(db, desk, work=False, demo_usd=1), headers={"x-tresen": "1", "accept-language": language}) as c:
         assert c.post("/api/demo").status_code == 200
         company = c.get("/api/me").json()["companies"][0]
         assert c.get(f"/api/c/{company['id']}/settings").json()["services"][0]["name"] == name
         assert sorted(x["status"] for x in c.get(f"/api/c/{company['id']}/inbox").json()) == ["agent"] * 3 + ["waiting"] * 2
         assert all(not m["detail"].get("stopped") for m in rows(db, company["id"], d.messages))
-        assert len(rows(db, company["id"], d.bookings)) == len(demo.GERMAN.week) + 2
+        assert len(rows(db, company["id"], d.bookings)) == len((demo.GERMAN if language.startswith("de") else demo.AMERICAN).week) + 2
 
 
 def test_the_team_reads_reasons_in_its_language(db, desk, shop, script):

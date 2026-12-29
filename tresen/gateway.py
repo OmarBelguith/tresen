@@ -168,3 +168,16 @@ def _cost(model: str, usage: dict) -> float:
         return float(usage["cost"])
     price_in, price_out = PRICES.get(model, UNLISTED_PRICE)
     return (usage.get("prompt_tokens", 0) * price_in + usage.get("completion_tokens", 0) * price_out) / 1e6
+
+
+class Prepared(Gateway):
+    """Plays written moves, so that the demo costs nothing. They pass the same checks as a model's."""
+
+    def __init__(self, moves: list[dict], language: str = "en"):
+        self.model, self.moves, self.language = "prepared", list(moves), language
+
+    def complete(self, messages, schema_name, schema, model=None) -> Reply:
+        if not self.moves:
+            raise CapReached  # nothing more is written for this one
+        empty = dict.fromkeys(("service_id", "booking_id", "from_date", "to_date", "start", "name", "email", "phone", "reply", "reason"))
+        return Reply(json.dumps({**empty, "language": self.language, "move": "reply", "states_company_facts": False, "sources": [], "calculation": [], **self.moves.pop(0)}), "prepared", 0.0, 0)

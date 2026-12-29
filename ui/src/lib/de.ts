@@ -61,9 +61,9 @@ export const de = {
   "What the agent knows": "Was der Assistent weiß", "It answers only from here. Anything else goes to your team.": "Nur daraus antwortet er. Alles andere geht an Ihr Team.",
   "Add answer": "Antwort hinzufügen", "Topic": "Thema", "Answer": "Antwort", "Remove {name}": "{name} entfernen", "entry": "Eintrag",
   "Leave a day empty when you are closed.": "Lassen Sie Tage leer, an denen Sie geschlossen haben.", "Closed|hours": "Geschlossen",
-  "Closed days": "Geschlossene Tage", "Holidays and time off, for example 2027-01-01, 2027-04-02.": "Feiertage und Urlaub, zum Beispiel 01.01.2027, 26.03.2027.",
+  "Closed days": "Geschlossene Tage", "Holidays and time off, for example {a}, {b}.": "Feiertage und Urlaub, zum Beispiel {a}, {b}.",
   "Time zone": "Zeitzone", "Appointments at once": "Termine gleichzeitig", "Shortest notice": "Kürzester Vorlauf", "hours": "Std.", "days": "Tage",
-  "{day} from": "{day} von", "{day} until": "{day} bis", "Remove {from} to {to} on {day}": "{day}: {from} bis {to} entfernen", "Add hours on {day}": "{day}: Zeiten hinzufügen", "For example 09:00": "Zum Beispiel 09:00",
+  "{day} from": "{day} von", "{day} until": "{day} bis", "Remove {from} to {to} on {day}": "{day}: {from} bis {to} entfernen", "Add hours on {day}": "{day}: Zeiten hinzufügen", "For example {time}": "Zum Beispiel {time}",
   "AI cost this month": "KI-Kosten in diesem Monat", "of {amount}": "von {amount}", "When it runs out, your team gets the messages.": "Ist es aufgebraucht, bekommt Ihr Team die Nachrichten.",
   "Monthly AI budget": "KI-Budget pro Monat", "Follow up after silence": "Nachfassen, wenn jemand nicht antwortet",
   "One email to people who asked but did not book. 0 turns it off.": "Eine E-Mail an alle, die gefragt, aber nicht gebucht haben. 0 schaltet das aus.",
@@ -82,13 +82,16 @@ export const de = {
 
   // sign in
   "Open your front desk": "Eröffnen Sie Ihren Tresen", "Welcome back": "Willkommen zurück", "It answers, books and knows when to call a person.": "Ihr Tresen antwortet, bucht und weiß, wann ein Mensch gefragt ist.",
-  "Try it with a made-up bicycle workshop": "Mit einer erfundenen Fahrradwerkstatt testen",
+  "An AI front desk you can let answer": "Ein KI-Tresen, den Sie antworten lassen können",
+  "It answers customers and books appointments. Code checks every price, time and booking before it goes out.": "Er antwortet Kunden und bucht Termine. Jeder Preis, jede Uhrzeit und jede Buchung wird per Code geprüft, bevor sie rausgeht.",
+  "Free and open source": "Kostenlos und Open Source", "See the code": "Zum Code", "Tresen is German for the counter at the front.": "Tresen: hier kommen alle zuerst an.",
+  "Try it with a made-up plumbing and heating company": "Mit einer erfundenen Fahrradwerkstatt testen",
   "You get your own copy for 24 hours. Write as a customer, then see it here as the team. Please enter no real personal data.": "Sie bekommen 24 Stunden lang Ihre eigene Kopie. Schreiben Sie als Kunde und sehen Sie es hier als Team. Bitte geben Sie keine echten persönlichen Daten ein.",
   "Opening…": "Wird geöffnet …", "Open the demo": "Demo öffnen", "Your name": "Ihr Name", "Password": "Passwort", "At least 10 characters": "Mindestens 10 Zeichen",
   "Create company": "Firma anlegen", "Sign in": "Anmelden", "I already have an account": "Ich habe schon ein Konto", "Create a company": "Neue Firma anlegen",
-  "Hi, my brakes squeak. What would that cost, and do you have time on Thursday?": "Hallo, meine Bremsen quietschen. Was würde das kosten, und haben Sie am Donnerstag Zeit?",
-  "A standard inspection costs 79 € and covers the brakes. On Thursday, 09:00 and 11:00 are free.": "Eine Standard-Inspektion kostet 79 € und umfasst die Bremsen. Am Donnerstag sind 09:00 und 11:00 Uhr frei.",
-  "9 is good. Jule Brandt": "9 Uhr passt. Jule Brandt", "Booked: Standard inspection, Thursday, 09:00": "Gebucht: Standard-Inspektion, Donnerstag, 09:00",
+  "Hi, my furnace blows cold air. What would a visit cost, and can you come Thursday?": "Hallo, meine Bremsen quietschen. Was würde das kosten, und haben Sie am Donnerstag Zeit?",
+  "A repair visit costs $89. On Thursday, 8:00 AM and 11:00 AM are free.": "Eine Inspektion kostet 75 € und umfasst die Bremsen. Am Donnerstag sind 09:00 und 11:00 Uhr frei.",
+  "8 works. Emily Carter": "9 Uhr passt. Jule Brandt", "Booked: Repair visit, Thursday at 8:00 AM": "Gebucht: Inspektion Fahrrad, Donnerstag, 09:00",
 };
 
 /** What the server writes in English: errors, and why the agent handed over or was stopped. An unknown text stays as it is. */

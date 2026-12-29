@@ -27,7 +27,7 @@ from .worker import Mailer, Worker
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "tresen"
-DEMO_HOURS, DEMO_CAP_USD = 24, 0.03
+DEMO_HOURS, DEMO_CAP_USD, MAX_DEMOS = 24, 0.03, 3000  # the last one is for the size of the database
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 WEEK = {day: [["09:00", "17:00"]] for day in ("mon", "tue", "wed", "thu", "fri")}
 
@@ -41,6 +41,10 @@ class SignUp(SignIn):
     name: str = Field(min_length=1, max_length=120)
     company: str = Field(min_length=1, max_length=120)
     timezone: str = "Europe/Berlin"
+
+
+class Language(BaseModel):
+    language: str
 
 
 class Words(BaseModel):
@@ -145,7 +149,7 @@ def create_user(db: Database, name: str, email: str, password: str) -> int:
         return c.execute(d.users.insert().values(name=name, email=email, password=auth.hash_password(password))).inserted_primary_key[0]
 
 
-def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None, demos: int | None = None, inline: bool = False) -> FastAPI:
+def create_app(db: Database | None = None, desk: Desk | None = None, work: bool = True, signups: str | None = None, demo_usd: float | None = None, inline: bool = False) -> FastAPI:
     """`inline` answers within the visitor's request, for hosts that stop between requests. Follow-ups and email need the worker."""
     env = os.environ
     db = db or Database(env.get("TRESEN_DB", "sqlite:///tresen.db"))
@@ -156,7 +160,10 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         secret = secrets.token_hex(32)
     desk = desk or Desk(db, env.get("TRESEN_MODEL", DEFAULT_MODEL), secret, base_url)
     signups = signups or env.get("TRESEN_SIGNUPS", "first")  # "first": only until the first account exists; "open": a hosted service
-    demos_per_day = int(env.get("TRESEN_DEMOS_PER_DAY", "0")) if demos is None else demos
+    db.demo_usd = float(env.get("TRESEN_DEMO_USD_PER_DAY") or 0) if demo_usd is None else demo_usd
+    demos = db.demo_usd > 0
+    if demos:
+        desk.ready = demo.ready
     worker = Worker(db, desk, Mailer(env.get("TRESEN_SMTP_URL"), env.get("TRESEN_MAIL_FROM", "front desk <noreply@localhost>")))
     sign_ins, new_demos, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(5, 3600), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
 
@@ -237,22 +244,23 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.get("/api/start")
     def start():
-        return {"signup": may_sign_up() and not demos_per_day, "demo": demos_per_day > 0}
+        return {"signup": may_sign_up() and not demos, "demo": demos}
 
     @app.post("/api/demo")
-    def try_it(request: Request, response: Response):
-        """A workshop of one's own for a day. The most a day can cost is the number of demos times the cap of each."""
-        if not demos_per_day:
+    def try_it(request: Request, response: Response, body: Language | None = None):
+        """A made-up company of one's own for a day. All demos share one AI budget per day."""
+        if not demos:
             raise HTTPException(404, "Not found.")
         if not new_demos.allows(address(request)):
             raise HTTPException(429, "You have opened a few demos already. Please come back in an hour.")
         db.erase_old_demos()
         with db.shared() as c:
             recent = c.scalar(sa.select(sa.func.count()).select_from(d.companies).where(d.companies.c.demo_until > iso(now() + timedelta(hours=DEMO_HOURS - 24))))
-        if recent >= demos_per_day:
+        if recent >= MAX_DEMOS:
             raise HTTPException(429, "Today's demos are used up. Please come back tomorrow.")
-        shop = demo.GERMAN if request.headers.get("accept-language", "").lower().startswith("de") else demo.ENGLISH
-        user_id = create_user(db, "Mara", f"demo-{secrets.token_hex(8)}@demo.example", secrets.token_urlsafe(16))
+        wanted = body.language if body else request.headers.get("accept-language", "").lower()
+        shop = demo.GERMAN if wanted.startswith("de") else demo.AMERICAN
+        user_id = create_user(db, shop.person, f"demo-{secrets.token_hex(8)}@demo.example", secrets.token_urlsafe(16))
         company_id = create_company(db, owner_id=user_id, **shop.company | {"cap_usd": DEMO_CAP_USD}, mode="live", demo_until=iso(now() + timedelta(hours=DEMO_HOURS)))
         demo.fill(db, company_id, shop)
         demo.fill_examples(db, company_id, shop)
@@ -507,7 +515,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.get("/api/public/{slug}")
     def hello(slug: str):
         company = company_by(slug)
-        return {k: company[k] for k in ("name", "language", "privacy_url")}
+        return {k: company[k] for k in ("name", "language", "privacy_url")} | {"ready": desk.offers(company["id"])}
 
     @app.post("/api/public/{slug}/chats")
     def new_chat(slug: str, body: Message, request: Request):
@@ -534,13 +542,14 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.get("/api/public/{slug}/chat")
     def read_chat(slug: str, request: Request):
         company_id, number = visitor(slug, request)
+        ready = desk.offers(company_id, number)
         with db.company(company_id) as t:
             c = t.one(d.conversations, number)
             rows = t.rows(d.messages, d.messages.c.conversation_id == number, d.messages.c.author != "draft")
             waits = inline and c["status"] == "agent" and bool(rows) and rows[-1]["author"] == "visitor"
             due = waits and not t.rows(d.messages, d.messages.c.conversation_id == number, d.messages.c.author == "draft")
             typing = c["status"] == "agent" and t.profile()["mode"] == "live" and bool(rows) and rows[-1]["author"] == "visitor"
-            return {"typing": typing, "due": due, "with_team": not typing and rows[-1]["author"] == "visitor",
+            return {"ready": ready, "handed_over": c["status"] != "agent", "typing": typing, "due": due, "with_team": not typing and rows[-1]["author"] == "visitor",
                     "messages": [{"id": m["id"], "author": m["author"], "text": m["text"], "name": m["detail"].get("name", "")} for m in rows]}
 
     @app.post("/api/public/{slug}/chat/answer")

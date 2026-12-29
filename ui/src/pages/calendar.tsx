@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDesk, useMine, type Week } from "@/lib/api";
-import { addDays, hueAt, isoDay, mondayOf, person } from "@/lib/format";
+import { addDays, clock, hueAt, isoDay, mondayOf, person } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -68,7 +68,7 @@ export function Calendar() {
             );
           })}
           <div className="sticky left-0 z-10 bg-background">
-            {Array.from({ length: to - from }, (_, i) => <span key={i} style={{ height: ROW }} className="block pr-2 text-right text-[11px] text-muted-foreground tabular-nums"><span className={cn("relative", i ? "-top-2" : "top-0.5")}>{String(from + i).padStart(2, "0")}:00</span></span>)}
+            {Array.from({ length: to - from }, (_, i) => <span key={i} style={{ height: ROW }} className="block pr-2 text-right text-[11px] text-muted-foreground tabular-nums"><span className={cn("relative whitespace-nowrap", i ? "-top-2" : "top-0.5")}>{clock(`${String(from + i).padStart(2, "0")}:00`).replace(":00 ", " ")}</span></span>)}
           </div>
           {DAYS.map((key, i) => {
             const date = isoDay(addDays(monday, i)), lanes: string[] = [];
@@ -81,12 +81,12 @@ export function Calendar() {
                   const top = y(minute(b.start.slice(11))), height = y(minute(b.end.slice(11))) - top - 3;
                   return (
                     <Popover key={b.id}>
-                      <PopoverTrigger title={`${b.start.slice(11, 16)} ${person(b.contact)}, ${b.service}`}
+                      <PopoverTrigger title={`${clock(b.start.slice(11, 16))} ${person(b.contact)}, ${b.service}`}
                         style={{ ...color(b), top: top + 1, height, left: `calc(${(lane / lanes.length) * 100}% + 2px)`, width: `calc(${100 / lanes.length}% - 5px)` }}
                         className="tint tint-edge absolute z-[5] flex animate-in flex-col overflow-hidden rounded-md border-l-3 px-1.5 py-1 text-left text-xs leading-tight shadow-xs transition-[filter] fade-in zoom-in-95 hover:brightness-95 data-[state=open]:ring-2 data-[state=open]:ring-ring">
                         <b className="truncate font-semibold">{person(b.contact)}</b>
                         {height > 40 && <span className="truncate opacity-80">{b.service}</span>}
-                        {height > 54 && <span className="mt-auto tabular-nums opacity-70">{b.start.slice(11, 16)}</span>}
+                        {height > 54 && <span className="mt-auto tabular-nums opacity-70">{clock(b.start.slice(11, 16))}</span>}
                       </PopoverTrigger>
                       <Details b={b} color={color(b)} />
                     </Popover>
@@ -109,7 +109,7 @@ function Details({ b, color }: { b: Booked; color: React.CSSProperties }) {
     <PopoverContent className="w-72 space-y-3" side="right">
       <div className="flex items-center gap-3"><Face of={b.contact} /><div className="min-w-0"><b className="block truncate font-semibold">{person(b.contact)}</b><span style={color} className="tint inline-block max-w-full truncate rounded px-1.5 text-xs font-medium">{b.service}</span></div></div>
       <div className="space-y-1.5">
-        <p className={line}><ClockIcon />{new Date(`${b.start.slice(0, 10)}T12:00`).toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" })}, {t("{from} to {to}", { from: b.start.slice(11, 16), to: b.end.slice(11, 16) })}</p>
+        <p className={line}><ClockIcon />{new Date(`${b.start.slice(0, 10)}T12:00`).toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" })}, {t("{from} to {to}", { from: clock(b.start.slice(11, 16)), to: clock(b.end.slice(11, 16)) })}</p>
         {b.contact.phone && <p className={line}><PhoneIcon /><a href={`tel:${b.contact.phone}`} className="hover:text-foreground">{b.contact.phone}</a></p>}
         {b.contact.email && <p className={line}><MailIcon /><span className="truncate">{b.contact.email}</span></p>}
       </div>
@@ -145,7 +145,7 @@ function Add({ services }: { services: Week["services"] }) {
           <div className="space-y-1.5"><Label htmlFor="add-day">{t("Day")}</Label><Input id="add-day" type="date" required value={f.date} onChange={(e) => set({ ...f, date: e.target.value })} /></div>
           <div className="space-y-1.5"><Label>{t("Free times")}</Label>
             <div className="thin-scroll flex max-h-32 flex-wrap gap-1.5 overflow-y-auto" role="group" aria-label={t("Free times")}>
-              {free.data?.map((t) => <Button key={t} type="button" size="sm" variant={time === t ? "default" : "outline"} aria-pressed={time === t} className="tabular-nums" onClick={() => set({ ...f, time: t })}>{t}</Button>)}
+              {free.data?.map((t) => <Button key={t} type="button" size="sm" variant={time === t ? "default" : "outline"} aria-pressed={time === t} className="tabular-nums" onClick={() => set({ ...f, time: t })}>{clock(t)}</Button>)}
               {free.data?.length === 0 && <p className="text-muted-foreground">{t("Nothing free on this day.")}</p>}
             </div></div>
           <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>{t("Back")}</Button><Button disabled={!time || add.isPending}>{t("Add")}</Button></DialogFooter>

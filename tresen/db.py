@@ -58,6 +58,8 @@ jobs = sa.Table(  # ids only, never content
     sa.Column("due_at", Text, nullable=False, index=True), col("tries", Int, 0),
     sa.UniqueConstraint("company_id", "kind", "ref"))
 
+demo_days = sa.Table("demo_days", meta, sa.Column("day", Text, primary_key=True), sa.Column("usd", sa.Float, nullable=False))  # model costs of all demos together
+
 # ---------- one company's data ----------
 
 services = sa.Table(
@@ -165,6 +167,8 @@ class Company:
 
 
 class Database:
+    demo_usd = 0.0  # what all demos together may spend on models in a day (UTC)
+
     def __init__(self, url: str = "sqlite:///tresen.db"):
         options: dict[str, Any] = {}
         if url in ("sqlite://", "sqlite:///:memory:"):
@@ -228,9 +232,10 @@ class Database:
                 c.execute(sa.text("SELECT set_config('tresen.company', :id, true)"), {"id": str(int(company_id))})
             yield Company(c, company_id)
 
-    def erase_old_demos(self) -> None:
+    def erase_old_demos(self, at_most: int = 20) -> None:
+        """A few at a time, because a visitor waits for it."""
         with self.shared() as c:
-            old = c.scalars(sa.select(companies.c.id).where(companies.c.demo_until != "", companies.c.demo_until < iso(now()))).all()
+            old = c.scalars(sa.select(companies.c.id).where(companies.c.demo_until != "", companies.c.demo_until < iso(now())).order_by(companies.c.demo_until).limit(at_most)).all()
         for company_id in old:
             with self.company(company_id) as t:
                 people = t.c.scalars(sa.select(members.c.user_id).where(members.c.company_id == company_id)).all()
@@ -285,7 +290,7 @@ def with_own_role(admin_url: str, secret: str) -> str:
 
 
 class CompanyBudget:
-    """The monthly limit on model costs for one company."""
+    """The monthly limit on model costs for one company. All demos together also have a limit per day."""
 
     def __init__(self, db: Database, company_id: int):
         self.db, self.company_id = db, company_id
@@ -293,13 +298,23 @@ class CompanyBudget:
     def reserve(self, usd: float) -> int:
         with self.db.company(self.company_id) as t:
             t.lock()
-            if spent(t) + usd > t.profile()["cap_usd"]:
+            company = t.profile()
+            if spent(t) + usd > company["cap_usd"]:
                 raise CapReached
+            if company["demo_until"]:
+                today = {"day": iso(now())[:10]}
+                t.c.execute(sa.text("INSERT INTO demo_days (day, usd) VALUES (:day, 0) ON CONFLICT DO NOTHING"), today)
+                room = demo_days.c.day == today["day"], demo_days.c.usd + usd <= self.db.demo_usd
+                if not t.c.execute(demo_days.update().where(*room).values(usd=demo_days.c.usd + usd)).rowcount:
+                    raise CapReached
             return t.add(spending, month=iso(now())[:7], usd=usd)
 
     def settle(self, reservation: int, usd: float) -> None:
         with self.db.company(self.company_id) as t:
+            unused = t.one(spending, reservation)["usd"] - usd
             t.change(spending, reservation, usd=usd, settled=True)
+            if t.profile()["demo_until"]:
+                t.c.execute(demo_days.update().where(demo_days.c.day == iso(now())[:10]).values(usd=demo_days.c.usd - unused))
 
 
 def spent(t: Company) -> float:

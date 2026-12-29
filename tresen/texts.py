@@ -43,6 +43,9 @@ _TEXTS = {
         "en": "This message was written by an AI assistant.",
         "de": "Diese Nachricht hat ein KI-Assistent geschrieben.",
         "fr": "Ce message a été rédigé par un assistant IA."},
+    "demo_busy": {
+        "en": "The AI of this free demo is busy right now. Please try again in a minute, or pick one of the questions below. They always work.",
+        "de": "Die KI dieser kostenlosen Demo ist gerade ausgelastet. Bitte versuchen Sie es in einer Minute noch einmal oder wählen Sie unten eine Frage. Die gehen immer."},
     "followup": {
         "en": "Hello {name},\n\nyou wrote to {company} recently. Is there anything we can still help with? You can continue here:\n{link}\n\n"
               "This is the only reminder we send.",
@@ -53,11 +56,27 @@ _TEXTS = {
 }
 
 
+def american(zone: str) -> bool:
+    """English there means 2:00 PM and January 6."""
+    return zone.startswith(("America/", "US/")) or zone == "Pacific/Honolulu"
+
+
+def clock(at: datetime) -> str:
+    return f"{(at.hour - 1) % 12 + 1}:{at:%M} {'AM' if at.hour < 12 else 'PM'}" if american(str(at.tzinfo)) else f"{at:%H:%M}"
+
+
 def when(at: datetime, language: str) -> str:
+    """`at` is in the company's time zone."""
     lang = language if language in _DAYS else "en"
+    if lang == "en" and american(str(at.tzinfo)):
+        return f"{_DAYS['en'][at.weekday()]}, {_MONTHS['en'][at.month - 1]} {at.day} at {clock(at)}"
     return f"{_DAYS[lang][at.weekday()]}{',' if lang == 'de' else ''} {at.day}{'.' if lang == 'de' else ''} {_MONTHS[lang][at.month - 1]}, {at:%H:%M}"
 
 
 def text(kind: str, language: str, **values) -> str:
     versions = _TEXTS[kind]
     return versions.get(language, versions["en"]).format(**values).replace(" ,", ",")
+
+
+def is_busy_note(words: str) -> bool:
+    return words in _TEXTS["demo_busy"].values()

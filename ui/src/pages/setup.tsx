@@ -11,7 +11,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Settings, type Teammate, useDesk, useMine } from "@/lib/api";
-import { language, money, type Text, t } from "@/lib/i18n";
+import { clock, readClock } from "@/lib/format";
+import { locale, money, type Text, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const DAYS: Record<string, Text> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
@@ -23,9 +24,10 @@ const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "noti
 /** The part a person can change, and with it the test for unsaved changes. */
 const picked = (s: Settings) => Object.fromEntries(SAVED.map((k) => [k, s[k]]));
 
-/** Closed days are stored as 2027-01-31. A German reads and writes 31.01.2027, and both are understood. */
-const shownDay = (d: string) => (language() === "de" ? d.replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3.$2.$1") : d);
-const readDay = (d: string) => d.trim().replace(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, (_, day, month, year) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
+/** Closed days are stored as 2027-01-31. A German reads and writes 31.01.2027, an American 01/31/2027, and all three are understood. */
+const shownDay = (d: string) => d.replace(/^(\d{4})-(\d\d)-(\d\d)$/, ({ "de-DE": "$3.$2.$1", "en-US": "$2/$3/$1" } as Record<string, string>)[locale()] ?? "$&");
+const isoOf = (year: string, month: string, day: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+const readDay = (d: string) => d.trim().replace(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, (_, day, month, year) => isoOf(year, month, day)).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, (_, month, day, year) => isoOf(year, month, day));
 
 export function Setup() {
   const { company } = useDesk(), mine = useMine(), client = useQueryClient();
@@ -113,7 +115,7 @@ export function Setup() {
               <div className="divide-y rounded-lg border">
                 {Object.entries(DAYS).map(([key, label]) => <Hours key={key} label={t(label)} spans={s.hours[key] || []} onChange={(spans) => set({ hours: { ...s.hours, [key]: spans } })} />)}
               </div>
-              <Field label={t("Closed days")} hint={t("Holidays and time off, for example 2027-01-01, 2027-04-02.")}><Typed value={s.closed} show={(x) => x.map(shownDay).join(", ")} read={(x) => x.split(",").map(readDay).filter(Boolean)} onChange={(closed) => set({ closed })} /></Field>
+              <Field label={t("Closed days")} hint={t("Holidays and time off, for example {a}, {b}.", { a: shownDay("2027-01-01"), b: shownDay("2027-03-26") })}><Typed value={s.closed} show={(x) => x.map(shownDay).join(", ")} read={(x) => x.split(",").map(readDay).filter(Boolean)} onChange={(closed) => set({ closed })} /></Field>
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field label={t("Time zone")}><Input required value={s.timezone} onChange={(e) => set({ timezone: e.target.value })} /></Field>
                 <Field label={t("Appointments at once")}><Input type="number" min={1} max={50} required value={s.parallel} onChange={(e) => set({ parallel: Number(e.target.value) })} /></Field>
@@ -198,7 +200,7 @@ function Hours({ label, spans, onChange }: { label: string; spans: string[][]; o
         return (
           <span key={i} className="flex items-center gap-1 rounded-lg border bg-background pr-1 pl-1.5 [&_input]:h-7 [&_input]:w-14 [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-1 [&_input]:text-center [&_input]:tabular-nums [&_input]:shadow-none">
             <Clock label={t("{day} from", { day: label })} value={from} onChange={(t) => change([t, to])} /><span className="text-muted-foreground">–</span><Clock label={t("{day} until", { day: label })} value={to} onChange={(t) => change([from, t])} />
-            <button type="button" aria-label={t("Remove {from} to {to} on {day}", { from, to, day: label })} onClick={() => onChange(spans.filter((_, j) => j !== i))} className="p-1 text-muted-foreground hover:text-destructive"><Trash2Icon className="size-3.5" /></button>
+            <button type="button" aria-label={t("Remove {from} to {to} on {day}", { from: clock(from), to: clock(to), day: label })} onClick={() => onChange(spans.filter((_, j) => j !== i))} className="p-1 text-muted-foreground hover:text-destructive"><Trash2Icon className="size-3.5" /></button>
           </span>
         );
       })}
@@ -206,9 +208,9 @@ function Hours({ label, spans, onChange }: { label: string; spans: string[][]; o
     </div>
   );
 }
-/** A plain text time, because the browser's own field shows am and pm on some computers. */
+/** A plain text time, because the browser's own field follows the computer and not the company. */
 const Clock = ({ label, value, onChange }: { label: string; value: string; onChange: (t: string) => void }) => (
-  <Input aria-label={label} value={value} inputMode="numeric" pattern="([01]?\d|2[0-4]):[0-5]\d" title={t("For example 09:00")} required onChange={(e) => onChange(e.target.value)} onBlur={() => onChange(value.replace(/^(\d):/, "0$1:"))} />
+  <Typed aria-label={label} value={value} show={clock} read={readClock} pattern="([01]?\d|2[0-4]):[0-5]\d|(0?[1-9]|1[0-2])(:[0-5]\d)? ?[aApP]\.?[mM]\.?" title={t("For example {time}", { time: clock("09:00") })} required onChange={onChange} className={locale() === "en-US" ? "w-19!" : undefined} />
 );
 
 /** A list written as text. It keeps what was typed until the person leaves the field. */

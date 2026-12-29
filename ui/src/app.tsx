@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, ApiError, DeskContext, type Me } from "./lib/api";
-import { useLanguage } from "./lib/i18n";
+import { setZone, useLanguage } from "./lib/i18n";
 import { go, useRoute } from "./lib/route";
 import { Calendar } from "./pages/calendar";
 import { Contacts } from "./pages/contacts";
@@ -33,6 +33,7 @@ export function App() {
   if (!me.data) return <SignIn onDone={() => client.invalidateQueries({ queryKey: ["me"] })} />;
 
   const company = me.data.companies.find((c) => c.id === chosen) || me.data.companies[0];
+  setZone(company.timezone);
   const Page = PAGES[page as keyof typeof PAGES] || Inbox;
   return (
     <DeskContext value={{

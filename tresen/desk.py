@@ -14,8 +14,8 @@ from . import db as d
 from .agent import EMAIL, PHONE, Decision, Situation, as_json, decide, from_json
 from .calendar import free_slots
 from .db import Company, CompanyBudget, Database, iso, parse
-from .gateway import CapReached, Gateway, ModelUnavailable
-from .texts import text, when
+from .gateway import CapReached, Gateway, ModelUnavailable, Prepared
+from .texts import is_busy_note, text, when
 
 MAX_MESSAGE = 2000
 MAX_VISITOR_MESSAGES = 60  # per conversation and day
@@ -35,6 +35,7 @@ class Desk:
                  clock: Callable[[], datetime] = d.now, gateway: Callable[[int], Gateway] | None = None, checks: bool = True):
         self.db, self.secret, self.base_url, self.clock, self.checks = db, secret.encode(), base_url.rstrip("/"), clock, checks
         self.gateway = gateway or (lambda company_id: Gateway(model, CompanyBudget(db, company_id)))
+        self.ready: Callable[[Situation], dict[str, list[dict]]] = lambda _: {}  # questions with written answers, for demo companies
 
     # ---------- the visitor's side ----------
 
@@ -91,6 +92,17 @@ class Desk:
 
     # ---------- the agent's side ----------
 
+    def offers(self, company_id: int, conversation_id: int | None = None) -> list[str]:
+        """What a visitor of a demo can click instead of writing."""
+        with self.db.company(company_id) as t:
+            company = t.profile()
+            if not company["demo_until"] or company["mode"] != "live":
+                return []
+            if conversation_id is None:
+                zone = ZoneInfo(company["timezone"])
+                return list(self.ready(Situation(company, t.rows(d.services), t.rows(d.facts), {}, [], [], self._busy(t), self.clock().astimezone(zone))))
+            return list(self.ready(self._situation(t, t.one(d.conversations, conversation_id))[0]))
+
     def answer(self, company_id: int, conversation_id: int) -> None:
         """Let the agent answer what the visitor wrote last. Runs in the worker; may run twice without harm."""
         for _ in range(3):
@@ -103,11 +115,13 @@ class Desk:
             try:
                 if switched_off:
                     raise ModelUnavailable("The AI is switched off.")
-                decision = decide(situation, self.gateway(company_id), self.checks)
-            except CapReached:
-                decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up.")
-            except ModelUnavailable as exc:
-                decision = Decision("hand_over", conversation["language"], reason=str(exc))
+                written = self.ready(situation).get(situation.messages[-1]["text"]) if situation.company["demo_until"] else None
+                decision = decide(situation, Prepared(written, conversation["language"]) if written else self.gateway(company_id), self.checks)
+            except (CapReached, ModelUnavailable) as exc:
+                if situation.company["demo_until"] and not switched_off:  # nobody is there to take over
+                    decision = Decision("reply", conversation["language"], text("demo_busy", conversation["language"]))
+                else:
+                    decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up." if isinstance(exc, CapReached) else str(exc))
             try:
                 with self.db.company(company_id) as t:
                     t.lock()
@@ -133,6 +147,7 @@ class Desk:
         company = t.profile()
         zone = ZoneInfo(company["timezone"])
         messages = t.rows(d.messages, d.messages.c.conversation_id == conversation["id"], d.messages.c.author != "draft")
+        messages = [m for m in messages if not is_busy_note(m["text"])]
         bookings = [{**b, "from": parse(b["start"]), "until": parse(b["end"]), "local": parse(b["start"]).astimezone(zone)} for b in self._upcoming(t, conversation["id"])]
         return Situation(company, t.rows(d.services), t.rows(d.facts), t.one(d.contacts, conversation["contact_id"]), messages, bookings,
                          self._busy(t), self.clock().astimezone(zone)), messages[-1]["id"] if messages else 0

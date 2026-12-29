@@ -23,5 +23,8 @@ export function told(text: string): string {
   return found ? found[1].replace(/\$(\d)/g, (_, i) => told(found[0].exec(text)![Number(i)])) : text;
 }
 
-export const locale = () => (now === "de" ? "de-DE" : "en-GB");
+let american = false;
+/** English in an American time zone means 2:00 PM and Jan 6. */
+export function setZone(zone: string) { american = /^(America|US)\/|^Pacific\/Honolulu$/.test(zone); }
+export const locale = () => (now === "de" ? "de-DE" : american ? "en-US" : "en-GB");
 export const money = (usd: number, digits = 2) => usd.toLocaleString(now === "de" ? "de-DE" : "en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: digits });
