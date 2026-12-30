@@ -373,6 +373,12 @@ def test_a_filler_in_the_phone_field_is_not_saved(db, desk, shop, script, servic
     assert rows(db, shop, d.contacts)[-1]["phone"] == ""
 
 
+def test_a_filler_does_not_replace_a_known_number(db, desk, shop, script, services):
+    script.plan(book(services, phone="not given"))
+    ask(desk, shop, "I'm Jule Brandt, 0171 2345678, jule@mail.example. An inspection on Tuesday at 10:00, please.")
+    assert rows(db, shop, d.contacts)[-1]["phone"] == "0171 2345678"
+
+
 def test_a_phone_number_must_be_the_visitors(db, desk, shop, script, services):
     wrong, right = ({**book(services), "email": None, "phone": p} for p in ("0171 9999999", "+49 171 2345678"))
     script.plan(wrong, right)
