@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -19,8 +20,16 @@ from .outside import Outside
 from .texts import is_busy_note, text, when
 
 MAX_MESSAGE = 2000
+MAX_FACTS = 100
 MAX_VISITOR_MESSAGES = 60  # per conversation and day
 STAGES = ("new", "talking", "booked", "won", "lost")
+
+
+def _names(contact: dict, words: str) -> bool:
+    """Whether a text gives away who the customer is."""
+    digits = re.sub(r"\D", "", contact["phone"])
+    return any(re.search(rf"(?<!\w){re.escape(contact[k])}(?!\w)", words, re.I) for k in ("name", "email") if contact[k]) or (
+        len(digits) >= 6 and digits in re.sub(r"\D", "", words))
 
 
 class Refused(ValueError):
@@ -322,6 +331,26 @@ class Desk:
             conversation = t.one(d.conversations, conversation_id)
             self._set_status(t, conversation_id, "person", person)
             self._say(t, conversation, "person", words.strip(), {"name": person})
+
+    def learn(self, company_id: int, conversation_id: int, message_id: int, title: str, words: str, person: str) -> None:
+        """Keeps what a colleague wrote to one customer as an answer for all. A person chose it and has read it."""
+        title, words = title.strip(), words.strip()
+        if not title or not words:
+            raise Refused("Please fill in both fields.")
+        with self.db.company(company_id) as t:
+            t.lock()
+            message, facts = t.one(d.messages, message_id), t.rows(d.facts)
+            if message["conversation_id"] != conversation_id or message["author"] != "person":
+                raise Refused("Only what your team wrote can become an answer.")
+            if _names(t.one(d.contacts, t.one(d.conversations, conversation_id)["contact_id"]), f"{title}\n{words}"):
+                raise Refused("This still contains the customer's name, email or phone number. Everyone who asks would read it.")
+            if any(f["title"].casefold() == title.casefold() for f in facts):
+                raise Refused("There is already an answer with this topic. Please choose another one, or change it under Front desk.")
+            if len(facts) >= MAX_FACTS:
+                raise Refused(f"There is room for {MAX_FACTS} answers. Please remove one under Front desk first.")
+            number = t.add(d.facts, title=title, text=words)
+            t.change(d.messages, message_id, detail={**message["detail"], "fact": number})
+            t.note(person, "learn", conversation=conversation_id, fact=number)
 
     def set_status(self, company_id: int, conversation_id: int, status: str, person: str) -> None:
         with self.db.company(company_id) as t:

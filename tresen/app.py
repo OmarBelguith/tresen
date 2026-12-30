@@ -24,7 +24,7 @@ from . import db as d
 from .agent import EMAIL
 from .calendar import BadHours, check_closed, check_hours, free_slots
 from .db import Database, NotFound, iso, now, parse
-from .desk import STAGES, Desk, Refused
+from .desk import MAX_FACTS, STAGES, Desk, Refused
 from .google import Google
 from .outlook import Outlook
 from .outside import Outside
@@ -93,6 +93,12 @@ class Fact(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class Learnt(BaseModel):
+    message: int
+    title: str = Field(max_length=120)
+    text: str = Field(max_length=2000)
+
+
 class Settings(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     about: str = Field("", max_length=1000)
@@ -108,7 +114,7 @@ class Settings(BaseModel):
     followup_hours: int = Field(ge=0, le=720)
     cap_usd: float = Field(ge=0, le=10_000)
     services: list[Service] = Field(max_length=60)
-    facts: list[Fact] = Field(max_length=100)
+    facts: list[Fact] = Field(max_length=MAX_FACTS)
 
 
 class Teammate(BaseModel):
@@ -382,6 +388,11 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.post("/api/c/{company_id}/conversations/{number}/messages")
     def write(company_id: int, number: int, body: Message, who: dict = Depends(member)):
         desk.person_writes(company_id, number, who["name"], body.text)
+        return {"ok": True}
+
+    @app.post("/api/c/{company_id}/conversations/{number}/learn")
+    def learn(company_id: int, number: int, body: Learnt, who: dict = Depends(owner)):
+        desk.learn(company_id, number, body.message, body.title, body.text, who["name"])
         return {"ok": True}
 
     @app.post("/api/c/{company_id}/conversations/{number}/status")
