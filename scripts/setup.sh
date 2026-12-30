@@ -21,6 +21,9 @@ TRESEN_SIGNUPS=first
 TRESEN_MODEL_URL=https://openrouter.ai/api/v1
 TRESEN_MODEL=anthropic/claude-haiku-5.5
 TRESEN_MODEL_KEY=
+# to connect Google Calendar, see docs/google-calendar.md
+TRESEN_GOOGLE_ID=
+TRESEN_GOOGLE_SECRET=
 # smtp://user:password@host:587, for confirmations and follow-ups
 TRESEN_SMTP_URL=
 TRESEN_MAIL_FROM=front desk <noreply@localhost>

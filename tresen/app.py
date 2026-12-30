@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,7 @@ from .agent import EMAIL
 from .calendar import BadHours, check_closed, check_hours, free_slots
 from .db import Database, NotFound, iso, now, parse
 from .desk import STAGES, Desk, Refused
+from .google import Google
 from .worker import Mailer, Worker
 
 WEB = Path(__file__).parent / "web"
@@ -164,7 +165,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     if not secret:
         logging.getLogger(__name__).warning("TRESEN_SECRET is not set: open chats lose their history when the server restarts.")
         secret = secrets.token_hex(32)
-    desk = desk or Desk(db, env.get("TRESEN_MODEL", DEFAULT_MODEL), secret, base_url)
+    google = Google(db, secret, env.get("TRESEN_GOOGLE_ID", ""), env.get("TRESEN_GOOGLE_SECRET", ""), base_url)
+    desk = desk or Desk(db, env.get("TRESEN_MODEL", DEFAULT_MODEL), secret, base_url, google=google)
     signups = signups or env.get("TRESEN_SIGNUPS", "first")  # "first": only until the first account exists; "open": a hosted service
     db.demo_usd = float(env.get("TRESEN_DEMO_USD_PER_DAY") or 0) if demo_usd is None else demo_usd
     demos = db.demo_usd > 0
@@ -410,6 +412,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.get("/api/c/{company_id}/calendar")
     def calendar(company_id: int, start: date, _: dict = Depends(member)):
+        problem = desk.google.refresh(company_id, max_age=60)
         with db.company(company_id) as t:
             company = t.profile()
             zone = ZoneInfo(company["timezone"])
@@ -417,7 +420,10 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
             rows = t.rows(d.bookings, d.bookings.c.status == "booked", d.bookings.c.start >= iso(first), d.bookings.c.start < iso(first + timedelta(days=7)),
                           order=[d.bookings.c.start])
             people = {p["id"]: p for p in t.rows(d.contacts, d.contacts.c.id.in_([b["contact_id"] for b in rows]))}
-            return {"hours": company["hours"], "closed": company["closed"], "services": t.rows(d.services),
+            end = iso(first + timedelta(days=7))
+            elsewhere = [[parse(a).astimezone(zone).isoformat(), parse(b).astimezone(zone).isoformat()]
+                         for row in t.rows(d.calendars) for a, b, _ in row["busy"] if a < end and b > iso(first)]
+            return {"elsewhere": elsewhere, "calendar_problem": problem, "hours": company["hours"], "closed": company["closed"], "services": t.rows(d.services),
                     "bookings": [{**b, "contact": people[b["contact_id"]], "start": parse(b["start"]).astimezone(zone).isoformat(),
                                   "end": parse(b["end"]).astimezone(zone).isoformat()} for b in rows]}
 
@@ -429,14 +435,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
 
     @app.post("/api/c/{company_id}/bookings")
     def book(company_id: int, body: NewBooking, who: dict = Depends(member)):
-        with db.company(company_id) as t:
-            service = t.one(d.services, body.service_id)
-            start = body.start.replace(tzinfo=ZoneInfo(t.profile()["timezone"]))
-            desk.check_free(t, service["minutes"], start)
-            contact = t.add(d.contacts, name=body.name, phone=body.phone, stage="booked", source="added by " + who["name"], created_at=iso(now()))
-            t.note(who["name"], "book", service=service["name"])
-            return {"id": t.add(d.bookings, contact_id=contact, service_id=service["id"], service=service["name"], start=iso(start),
-                                end=iso(start + timedelta(minutes=service["minutes"])), made_by=who["name"])}
+        return {"id": desk.book_by_hand(company_id, body.service_id, body.start, body.name, body.phone, who["name"])}
 
     @app.post("/api/c/{company_id}/bookings/{number}/cancel")
     def cancel(company_id: int, number: int, who: dict = Depends(member)):
@@ -448,9 +447,11 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     @app.get("/api/c/{company_id}/settings")
     def settings(company_id: int, _: dict = Depends(member)):
         with db.company(company_id) as t:
+            calendars = [{k: x[k] for k in ("name", "problem")} for x in t.rows(d.calendars)]
             unsent = [m for m in t.rows(d.outbox) if m["status"] in ("no mail server", "failed")]
             return {**t.profile(), "services": t.rows(d.services), "facts": t.rows(d.facts), "spent_usd": d.spent(t), "url": desk.base_url,
-                    "mail_ready": worker.mailer.url is not None, "unsent_mails": len(unsent)}
+                    "mail_ready": worker.mailer.url is not None, "unsent_mails": len(unsent),
+                    "google_ready": desk.google.ready, "google": calendars[0] if calendars else None}
 
     @app.put("/api/c/{company_id}/settings")
     def save_settings(company_id: int, body: Settings, who: dict = Depends(owner)):
@@ -474,6 +475,31 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
                         t.change(table, item.id, **row)
             t.c.execute(d.companies.update().where(d.companies.c.id == company_id).values(**values))
             t.note(who["name"], "settings", changed=[k for k in values if values[k] != before[k]])
+        return {"ok": True}
+
+    @app.post("/api/c/{company_id}/google")
+    def connect_google(company_id: int, who: dict = Depends(owner)):
+        """The address at Google where the owner allows access."""
+        with db.company(company_id) as t:
+            if t.profile()["demo_until"]:
+                raise Refused("A demo cannot be connected to a real calendar.")
+        if not desk.google.ready:
+            raise Refused("Google Calendar is not set up on this server.")
+        return {"url": desk.google.address(company_id, who["id"])}
+
+    @app.get("/api/google/back")
+    def google_back(state: str = "", code: str = "", who: dict = Depends(user)):
+        """Google sends the owner back here."""
+        company_id = desk.google.company_of(state, who["id"])
+        if company_id is None or auth.role_in(db, who["id"], company_id) != "owner":
+            result = "failed"
+        else:
+            result = desk.google.connect(company_id, code, who["name"]) if code else "not_allowed"
+        return RedirectResponse(f"/?google={result}#/setup", 303)
+
+    @app.delete("/api/c/{company_id}/google")
+    def disconnect_google(company_id: int, who: dict = Depends(owner)):
+        desk.google.disconnect(company_id, who["name"])
         return {"ok": True}
 
     @app.get("/api/c/{company_id}/team")

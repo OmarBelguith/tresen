@@ -15,10 +15,11 @@ export type InboxItem = Conversation & { last: Message | null };
 export type FullConversation = Conversation & { messages: Message[]; bookings: Booking[]; facts: Record<string, string> };
 export type Service = { id?: number; name: string; minutes: number; price: string; details: string };
 export type Fact = { id?: number; title: string; text: string };
-export type Week = { hours: Record<string, [string, string][]>; closed: string[]; services: (Service & { id: number })[]; bookings: (Booking & { contact: Contact })[] };
+export type Week = { elsewhere: [string, string][]; calendar_problem: string; hours: Record<string, [string, string][]>; closed: string[]; services: (Service & { id: number })[]; bookings: (Booking & { contact: Contact })[] };
 export type Settings = {
   name: string; slug: string; url: string; about: string; timezone: string; hours: Record<string, string[][]>; closed: string[]; parallel: number; notice_hours: number;
   mode: Mode; language: "en" | "de" | "fr"; privacy_url: string; keep_days: number; followup_hours: number; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
+  google_ready: boolean; google: { name: string; problem: string } | null;
 };
 export type Teammate = { id: number; name: string; email: string; role: string };
 

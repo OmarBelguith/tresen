@@ -95,11 +95,15 @@ outbox = sa.Table(
 spending = sa.Table(
     "spending", meta, _id(), _company(), sa.Column("month", Text, nullable=False, index=True), sa.Column("usd", sa.Float, nullable=False),
     col("settled", Bool, False))
+calendars = sa.Table(  # a company's Google Calendar, at most one
+    "calendars", meta, _id(), sa.Column("company_id", sa.ForeignKey("companies.id"), nullable=False, unique=True), sa.Column("token", Text, nullable=False),  # encrypted
+    col("name", default=""), col("busy", Json, []),  # [start, end, whole day], without titles
+    col("read_at", default=""), col("tried_at", default=""), col("problem", default=""))
 log = sa.Table(
     "log", meta, _id(), _company(), sa.Column("at", Text, nullable=False), sa.Column("actor", Text, nullable=False),
     sa.Column("action", Text, nullable=False), col("detail", Json, {}))
 
-PRIVATE = (services, facts, contacts, conversations, messages, bookings, outbox, spending, log)
+PRIVATE = (services, facts, contacts, conversations, messages, bookings, outbox, spending, calendars, log)
 
 
 def now() -> datetime:
@@ -248,7 +252,7 @@ class Database:
         for company_id in old:
             with self.company(company_id) as t:
                 people = t.c.scalars(sa.select(members.c.user_id).where(members.c.company_id == company_id)).all()
-                for table in (messages, bookings, outbox, conversations, contacts, services, facts, spending, log, jobs, members):
+                for table in (messages, bookings, outbox, conversations, contacts, services, facts, spending, calendars, log, jobs, members):
                     t.c.execute(table.delete().where(table.c.company_id == company_id))
                 t.c.execute(companies.delete().where(companies.c.id == company_id))
                 t.c.execute(sessions.delete().where(sessions.c.user_id.in_(people)))

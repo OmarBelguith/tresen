@@ -67,7 +67,7 @@ function List({ all, number, className }: { all?: InboxItem[]; number: number | 
           {Object.entries(FILTERS).map(([key, [label, test]]) => (
             <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key as keyof typeof FILTERS)}
               className="flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-accent">
-              {t(label)}<span className="tabular-nums opacity-60">{(all || []).filter(test).length}</span>
+              {t(label)}<span className="tabular-nums">{(all || []).filter(test).length}</span>
             </button>
           ))}
         </div>
