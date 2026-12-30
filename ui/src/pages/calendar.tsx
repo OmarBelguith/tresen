@@ -58,7 +58,7 @@ export function Calendar() {
       </header>
       {data.calendar_problem && <p className="border-b bg-ask px-4 py-2 text-ask-foreground">{told(data.calendar_problem)} <a href="#/setup" className="underline underline-offset-4">{t("Front desk")}</a></p>}
       <div className="thin-scroll min-h-0 flex-1 overflow-auto">
-        <div className="grid min-w-[700px] grid-cols-[3rem_repeat(7,minmax(0,1fr))]">
+        <div className="grid min-w-[690px] grid-cols-[3rem_repeat(7,minmax(0,1fr))]">
           <div className="sticky top-0 left-0 z-30 border-b bg-background" />
           {DAYS.map((key, i) => {
             const date = addDays(monday, i), today = isoDay(date) === now.date;
