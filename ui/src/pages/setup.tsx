@@ -140,7 +140,7 @@ export function Setup() {
               <Field label={t("Erase people after")} hint={t("Counted from their last message or appointment. Everything about them is erased for good. 0 keeps them until you erase them.")}><Unit unit={t("days")}><Input type="number" min={0} max={3650} required value={s.keep_days} onChange={(e) => set({ keep_days: Number(e.target.value) })} /></Unit></Field>
             </Section>
           </fieldset></form>
-          {!company.demo_until && <GoogleCalendar s={settings.data ?? s} />}<Website s={s} /><Team /><Password />
+          {!company.demo_until && <OutsideCalendar s={settings.data ?? s} />}<Website s={s} /><Team /><Password />
           <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent>
             <AlertDialogHeader><AlertDialogTitle>{t("Erase people after {n} days?", { n: s.keep_days })}</AlertDialogTitle><AlertDialogDescription>{t("Everyone without a message or appointment in the last {n} days is erased within the hour, and later ones as they reach that age. This cannot be undone.", { n: s.keep_days })}</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>{t("Back")}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => save.mutate()}>{t("Save and erase")}</AlertDialogAction></AlertDialogFooter>
@@ -219,32 +219,38 @@ function Typed<T>({ value, show, read, onChange, ...props }: { value: T; show: (
   return <Input {...props} value={text ?? show(value)} onChange={(e) => { setText(e.target.value); onChange(read(e.target.value)); }} onBlur={() => setText(null)} />;
 }
 
-const BACK: Record<string, Text> = {
-  connected: "Google Calendar is connected.", not_allowed: "Google did not get your permission. Please try again and tick the box for the calendar.", failed: "That did not work. Please try again.",
+const OUTSIDE: Record<"google" | "outlook", { name: Text; connect: Text; disconnect: Text; connected: Text; not_allowed: Text; guide: string }> = {
+  google: { name: "Google Calendar", connect: "Connect Google Calendar", disconnect: "Disconnect Google Calendar?", connected: "Google Calendar is connected.", guide: "google-calendar.md",
+    not_allowed: "Google did not get your permission. Please try again and tick the box for the calendar." },
+  outlook: { name: "Outlook", connect: "Connect Outlook", disconnect: "Disconnect Outlook?", connected: "Outlook is connected.", guide: "outlook-calendar.md",
+    not_allowed: "Microsoft did not get your permission. In some companies an administrator has to allow it first." },
 };
-function GoogleCalendar({ s }: { s: Settings }) {
-  const { company } = useDesk(), mine = useMine(), owner = company.role === "owner";
-  const connect = useChange(() => mine<{ url: string }>("/google", "POST").then(({ url }) => { location.href = url; }));
-  const disconnect = useChange(() => mine("/google", "DELETE"));
-  useEffect(() => { // Google sends the owner back to /?google=connected#/setup
-    const back = new URLSearchParams(location.search).get("google");
-    if (!back) return;
+type Kind = keyof typeof OUTSIDE;
+const KINDS = Object.keys(OUTSIDE) as Kind[];
+function OutsideCalendar({ s }: { s: Settings }) {
+  const { company } = useDesk(), mine = useMine(), owner = company.role === "owner", on = s.outside && { ...s.outside, ...OUTSIDE[s.outside.kind], title: s.outside.name };
+  const connect = useChange((kind: Kind) => mine<{ url: string }>(`/outside/${kind}`, "POST").then(({ url }) => { location.href = url; }));
+  const disconnect = useChange(() => mine("/outside", "DELETE"));
+  useEffect(() => { // Google and Microsoft send the owner back to /?google=connected#/setup
+    const asked = new URLSearchParams(location.search), kind = KINDS.find((k) => asked.has(k));
+    if (!kind) return;
+    const back = asked.get(kind);
     history.replaceState(null, "", "/#/setup");
-    if (back === "connected") toast.success(t(BACK.connected)); else toast.error(t(BACK[back] ?? BACK.failed));
+    if (back === "connected") toast.success(t(OUTSIDE[kind].connected)); else toast.error(t(back === "not_allowed" ? OUTSIDE[kind].not_allowed : "That did not work. Please try again."));
     document.getElementById("s-calendar")?.scrollIntoView({ block: "start" });
   }, []);
   return (
-    <Section id="calendar" title={t("Google Calendar")} text={t("When you are busy there, nobody can book here. Appointments from here appear there.")}>
-      {s.google ? (
+    <Section id="calendar" title={t("Your calendar")} text={t("When you are busy there, nobody can book here. Appointments from here appear there.")}>
+      {on ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
-          <span className={cn("size-2.5 shrink-0 rounded-full", s.google.problem ? "bg-ask-solid" : "bg-good-solid")} />
-          <span className="min-w-0 flex-1"><b className="block truncate font-medium">{s.google.name || t("Google Calendar")}</b><span className="block text-muted-foreground">{s.google.problem ? told(s.google.problem) : t("Connected")}</span></span>
-          {owner && s.google.problem && s.google_ready && <Button type="button" size="sm" disabled={connect.isPending} onClick={() => connect.mutate()}>{t("Connect again")}</Button>}
-          {owner && <Sure title={t("Disconnect Google Calendar?")} text={t("Its busy times no longer block bookings. Appointments that are already there stay.")} yes={t("Disconnect")} onYes={() => disconnect.mutate()}><Button type="button" size="sm" variant="outline">{t("Disconnect")}</Button></Sure>}
+          <span className={cn("size-2.5 shrink-0 rounded-full", on.problem ? "bg-ask-solid" : "bg-good-solid")} />
+          <span className="min-w-0 flex-1"><b className="block truncate font-medium">{on.title || t(on.name)}</b><span className="block text-muted-foreground">{on.problem ? told(on.problem) : `${t(on.name)}: ${t("Connected")}`}</span></span>
+          {owner && on.problem && s.outside_ready.includes(on.kind) && <Button type="button" size="sm" disabled={connect.isPending} onClick={() => connect.mutate(on.kind)}>{t("Connect again")}</Button>}
+          {owner && <Sure title={t(on.disconnect)} text={t("Its busy times no longer block bookings. Appointments that are already there stay.")} yes={t("Disconnect")} onYes={() => disconnect.mutate()}><Button type="button" size="sm" variant="outline">{t("Disconnect")}</Button></Sure>}
         </div>
-      ) : s.google_ready ? owner && <Button type="button" variant="outline" disabled={connect.isPending} onClick={() => connect.mutate()}><CalendarDaysIcon />{t("Connect Google Calendar")}</Button>
-        : <p className="text-muted-foreground">{t("Not set up on this server yet.")} <a className="underline underline-offset-4" href="https://github.com/OmarBelguith/tresen/blob/main/docs/google-calendar.md" target="_blank" rel="noreferrer">{t("How to set it up")}</a></p>}
-      <p className="text-xs text-muted-foreground">{t("Only times are read, never titles. An entry takes one place, a whole day closes the day. Move or cancel appointments here, not in Google.")}</p>
+      ) : s.outside_ready.length ? owner && <div className="flex flex-wrap gap-2">{s.outside_ready.map((k) => <Button key={k} type="button" variant="outline" disabled={connect.isPending} onClick={() => connect.mutate(k)}><CalendarDaysIcon />{t(OUTSIDE[k].connect)}</Button>)}</div>
+        : <p className="text-muted-foreground">{t("Not set up on this server yet.")} {t("How to set it up")}: {KINDS.map((k, i) => <span key={k}>{i > 0 && ", "}<a className="underline underline-offset-4" href={`https://github.com/OmarBelguith/tresen/blob/main/docs/${OUTSIDE[k].guide}`} target="_blank" rel="noreferrer">{t(OUTSIDE[k].name)}</a></span>)}</p>}
+      <p className="text-xs text-muted-foreground">{t("Only times are read, never titles. An entry takes one place, a whole day closes the day. Move or cancel appointments here, not there.")}</p>
     </Section>
   );
 }

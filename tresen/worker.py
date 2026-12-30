@@ -81,8 +81,8 @@ class Worker:
         """Erase what is past its date, and compare calendars. One company's trouble must not keep the others' data."""
         with self.db.shared() as c:
             limited = c.scalars(sa.select(d.companies.c.id).where(d.companies.c.keep_days > 0)).all()
-            real = c.scalars(sa.select(d.companies.c.id).where(d.companies.c.demo_until == "")).all() if self.desk.google.ready else []
-        for task in [self.db.erase_old_demos, *(partial(self.desk.forget_old_contacts, i) for i in limited), *(partial(self.desk.google.refresh, i) for i in real)]:
+            real = c.scalars(sa.select(d.companies.c.id).where(d.companies.c.demo_until == "")).all() if self.desk.outside.ready else []
+        for task in [self.db.erase_old_demos, *(partial(self.desk.forget_old_contacts, i) for i in limited), *(partial(self.desk.outside.refresh, i) for i in real)]:
             try:
                 task()
             except Exception:
@@ -97,7 +97,7 @@ class Worker:
         if job is None:
             return False
         try:
-            {"answer": self.desk.answer, "followup": self.desk.follow_up, "mail": self._mail, "calendar": self.desk.google.write}[job["kind"]](job["company_id"], job["ref"])
+            {"answer": self.desk.answer, "followup": self.desk.follow_up, "mail": self._mail, "calendar": self.desk.outside.write}[job["kind"]](job["company_id"], job["ref"])
         except NotFound:
             self.db.finish(job)  # deleted meanwhile
         except Exception:

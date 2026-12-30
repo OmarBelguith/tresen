@@ -95,9 +95,9 @@ outbox = sa.Table(
 spending = sa.Table(
     "spending", meta, _id(), _company(), sa.Column("month", Text, nullable=False, index=True), sa.Column("usd", sa.Float, nullable=False),
     col("settled", Bool, False))
-calendars = sa.Table(  # a company's Google Calendar, at most one
+calendars = sa.Table(  # a company's calendar at Google or Microsoft, at most one
     "calendars", meta, _id(), sa.Column("company_id", sa.ForeignKey("companies.id"), nullable=False, unique=True), sa.Column("token", Text, nullable=False),  # encrypted
-    col("name", default=""), col("busy", Json, []),  # [start, end, whole day], without titles
+    col("kind", default="google"), col("name", default=""), col("busy", Json, []),  # [start, end, whole day], without titles
     col("read_at", default=""), col("tried_at", default=""), col("problem", default=""))
 log = sa.Table(
     "log", meta, _id(), _company(), sa.Column("at", Text, nullable=False), sa.Column("actor", Text, nullable=False),
