@@ -364,7 +364,13 @@ class _Desk:
         return value.casefold() in self.said.casefold()
 
     def details(self, move: Move) -> dict:
-        return {k: (getattr(move, k) or self.s.contact.get(k) or "").strip() for k in ("name", "email", "phone")}
+        given = {k: (getattr(move, k) or self.s.contact.get(k) or "").strip() for k in ("name", "email", "phone")}
+        # A model fills a gap with words such as "not given". Those must not count as a way to reach the visitor.
+        if "@" not in given["email"]:
+            given["email"] = ""
+        if len(re.sub(r"\D", "", given["phone"])) < 5:
+            given["phone"] = ""
+        return given
 
     def _free(self, move: Move, service: dict | None, moving: dict | None = None) -> str | None:
         start = self.start(move)
