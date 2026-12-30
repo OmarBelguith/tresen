@@ -24,6 +24,9 @@ TRESEN_MODEL_KEY=
 # to connect Google Calendar, see docs/google-calendar.md
 TRESEN_GOOGLE_ID=
 TRESEN_GOOGLE_SECRET=
+# to connect Outlook calendars, see docs/outlook-calendar.md
+TRESEN_OUTLOOK_ID=
+TRESEN_OUTLOOK_SECRET=
 # smtp://user:password@host:587, for confirmations and follow-ups
 TRESEN_SMTP_URL=
 TRESEN_MAIL_FROM=front desk <noreply@localhost>

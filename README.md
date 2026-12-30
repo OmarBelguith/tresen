@@ -12,7 +12,7 @@
 
 - **Answers** website chats and contact forms, in the visitor's language, from the facts you entered and nothing else.
 - **Books, moves and cancels** appointments in its own calendar, within your opening hours, holidays and notice time.
-- **Connects to Google Calendar**, if you like: busy times there block bookings, and appointments appear there. See [how to set it up](docs/google-calendar.md).
+- **Connects to Google Calendar or Outlook**, if you like: busy times there block bookings, and appointments appear there. See how to set up [Google](docs/google-calendar.md) or [Outlook](docs/outlook-calendar.md).
 - **Hands over** to a person for complaints, special requests and anything your facts do not cover.
 - **Starts in draft mode.** Your team approves each answer and booking until you switch it to live.
 - **Keeps contacts** with a simple pipeline, notes and one optional follow-up email.
@@ -100,7 +100,7 @@ To run the demo on Vercel, connect the repository and a Neon database, and set `
 
 - Phone calls, WhatsApp and SMS
 - Reading replies that arrive by email; visitors continue through a link
-- Outlook calendars, and more than one Google calendar per company
+- More than one outside calendar per company
 - Billing, single sign-on and a "forgot password" email
 - Database changes between versions beyond new columns, which are added at the start
 - Rate limits shared between several server processes

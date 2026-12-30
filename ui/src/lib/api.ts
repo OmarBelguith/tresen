@@ -19,7 +19,7 @@ export type Week = { elsewhere: [string, string][]; calendar_problem: string; ho
 export type Settings = {
   name: string; slug: string; url: string; about: string; timezone: string; hours: Record<string, string[][]>; closed: string[]; parallel: number; notice_hours: number;
   mode: Mode; language: "en" | "de" | "fr"; privacy_url: string; keep_days: number; followup_hours: number; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
-  google_ready: boolean; google: { name: string; problem: string } | null;
+  outside_ready: ("google" | "outlook")[]; outside: { kind: "google" | "outlook"; name: string; problem: string } | null;
 };
 export type Teammate = { id: number; name: string; email: string; role: string };
 

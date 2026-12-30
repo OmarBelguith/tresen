@@ -79,7 +79,7 @@ export function Calendar() {
                 {(data.closed.includes(date) ? [] : data.hours[key] || []).map(([a, b]) => <i key={a} style={{ top: y(minute(a)), height: y(minute(b)) - y(minute(a)), backgroundSize: `100% ${ROW}px` }} className="absolute inset-x-0 bg-background bg-[linear-gradient(var(--border)_1px,transparent_1px)]" />)}
                 {data.elsewhere.filter(([a, b]) => a.slice(0, 10) <= date && b.slice(0, 16) > `${date}T00:00`).map(([a, b], j) => {
                   const start = Math.max(from * 60, a.slice(0, 10) < date ? 0 : minute(a.slice(11))), end = Math.min(to * 60, b.slice(0, 10) > date ? 1440 : minute(b.slice(11)));
-                  return end > start && <span key={j} title={t("Busy in Google Calendar")} style={{ top: y(start) + 1, height: y(end) - y(start) - 3 }} className="absolute inset-x-0.5 z-[4] overflow-hidden rounded-md border border-dashed bg-secondary/90 px-1.5 py-1 text-[11px] leading-tight text-muted-foreground">{t("Busy in Google Calendar")}</span>;
+                  return end > start && <span key={j} title={t("Busy elsewhere")} style={{ top: y(start) + 1, height: y(end) - y(start) - 3 }} className="absolute inset-x-0.5 z-[4] overflow-hidden rounded-md border border-dashed bg-secondary/90 px-1.5 py-1 text-[11px] leading-tight text-muted-foreground">{t("Busy elsewhere")}</span>;
                 })}
                 {date === now.date && now.minutes >= from * 60 && now.minutes <= to * 60 && <i style={{ top: y(now.minutes) }} className="absolute inset-x-0 z-10 border-t-2 border-destructive before:absolute before:-top-[5px] before:-left-1 before:size-2 before:rounded-full before:bg-destructive" />}
                 {placed.map(([b, lane]) => {

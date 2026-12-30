@@ -27,4 +27,4 @@ An owner opens *Front desk*, then *Calendar*, and connects. Tresen uses the main
 - **What goes to Google:** service, time, and the name, phone and email of the customer. Erasing a person in Tresen removes their appointments there too, as long as the calendar is connected.
 - The access key is stored encrypted with `TRESEN_SECRET`. If you change that, connect again.
 
-Outlook is not supported yet.
+A company has one outside calendar: Google or [Outlook](outlook-calendar.md).
