@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftIcon, BookOpenIcon, BotIcon, CalendarCheckIcon, CheckIcon, HandIcon, InboxIcon, MailIcon, MessageSquareTextIcon, PanelRightIcon, SearchIcon, SendIcon, ShieldCheckIcon, SparklesIcon } from "lucide-react";
+import { ArrowLeftIcon, BookOpenCheckIcon, BookOpenIcon, BotIcon, CalendarCheckIcon, CheckIcon, HandIcon, InboxIcon, MailIcon, MessageSquareTextIcon, PanelRightIcon, SearchIcon, SendIcon, ShieldCheckIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Face, isDraft, needsYou, StageLabel, STAGES, StatusPill, useChange } from "@/components/bits";
 import { Sure } from "@/components/sure";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -13,6 +14,7 @@ import { ago, day, person, time } from "@/lib/format";
 import { money, type Text, t, told } from "@/lib/i18n";
 import { go, useRoute } from "@/lib/route";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { useInbox } from "@/shell";
 
 const FILTERS = {
@@ -124,7 +126,7 @@ function Thread({ c }: { c: FullConversation }) {
 
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto bg-canvas/50">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6">
-          {said.map((m, i) => <Words key={m.id} m={m} c={c} newDay={!i || day(said[i - 1].at, company.timezone) !== day(m.at, company.timezone)} />)}
+          {said.map((m, i) => <Words key={m.id} m={m} c={c} asked={said.slice(0, i).findLast((x) => x.author === "visitor")?.text} newDay={!i || day(said[i - 1].at, company.timezone) !== day(m.at, company.timezone)} />)}
           {thinking && <p className="flex items-center gap-2 self-end text-xs text-muted-foreground"><SparklesIcon className="size-3.5 animate-pulse text-primary" />{t("The agent is working on it…")}</p>}
           <div ref={end} />
         </div>
@@ -141,7 +143,7 @@ function Thread({ c }: { c: FullConversation }) {
   );
 }
 
-function Words({ m, c, newDay }: { m: Message; c: FullConversation; newDay: boolean }) {
+function Words({ m, c, asked, newDay }: { m: Message; c: FullConversation; asked?: string; newDay: boolean }) {
   const { company } = useDesk(), theirs = m.author === "visitor", agent = m.author === "agent";
   const who = theirs ? person(c.contact) : agent ? t("Agent") : m.detail.name || t("Team");
   const act = ({ book: "Booked", change_booking: "Moved", cancel_booking: "Cancelled" } as Record<string, Text>)[m.detail.move || ""];
@@ -161,10 +163,33 @@ function Words({ m, c, newDay }: { m: Message; c: FullConversation; newDay: bool
           <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-muted-foreground", !theirs && "justify-end")}>
             <span>{m.detail.approved_by ? t("{name}, approved by {person}", { name: who, person: m.detail.approved_by }) : who} · {time(m.at, company.timezone)}</span>
             {agent && <Notes m={m} c={c} />}
+            {m.author === "person" && company.role === "owner" && <Teach m={m} c={c} asked={asked} />}
           </div>
         </div>
       </div>
     </>
+  );
+}
+
+/** An answer to one customer becomes an answer for all. The owner reads and changes it before it counts. */
+function Teach({ m, c, asked = "" }: { m: Message; c: FullConversation; asked?: string }) {
+  const mine = useMine(), [open, setOpen] = useState(false);
+  const question = asked.match(/[^.!?\n]+\?/)?.[0] ?? asked.split(/(?<=[.!])\s|\n/)[0]; // the first question, or else the first sentence
+  const [title, setTitle] = useState(question.trim().slice(0, 120)), [text, setText] = useState(m.text.slice(0, 2000));
+  const save = useChange(() => mine(`/conversations/${c.id}/learn`, "POST", { message: m.id, title, text }), () => { setOpen(false); toast.success(t("The agent can use this answer now.")); });
+  if (m.detail.fact && c.facts[`F${m.detail.fact}`]) return <span className="inline-flex items-center gap-1"><BookOpenCheckIcon className="size-3" />{t("The agent knows this")}</span>;
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 font-medium text-foreground hover:bg-muted"><BookOpenIcon className="size-3" />{t("Teach the agent")}</button></DialogTrigger>
+      <DialogContent>
+        <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <DialogHeader><DialogTitle>{t("Teach the agent this answer?")}</DialogTitle><DialogDescription>{t("It will tell this to everyone who asks. Leave out what only concerns this customer.")}</DialogDescription></DialogHeader>
+          <Label text={t("Topic")}><Input required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} /></Label>
+          <Label text={t("Answer")}><Textarea required maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} className="min-h-28" /></Label>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>{t("Not now")}</Button><Button disabled={save.isPending}><CheckIcon />{t("Teach the agent")}</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
