@@ -5,7 +5,7 @@ import pytest
 from tests.conftest import EMPTY, MONDAY, rows
 from tresen import db as d
 from tresen import demo
-from tresen.agent import Move, Situation, _Desk, _language
+from tresen.agent import Move, Situation, _Desk, _language, describe_hours
 from tresen.gateway import ModelUnavailable
 
 NAME = {"name": "Jule Brandt", "email": "jule@mail.example"}
@@ -385,3 +385,27 @@ def test_a_phone_number_must_be_the_visitors(db, desk, shop, script, services):
     ask(desk, shop, "I'm Jule Brandt, +49 (171) 234-5678. An inspection on Tuesday at 10:00, please.")
     assert "never wrote the phone" in stopped(db, shop)[0]
     assert rows(db, shop, d.contacts)[-1]["phone"] == "+49 171 2345678"
+
+
+def test_the_model_is_told_what_it_needs_to_know(db, desk, shop, script, services):
+    """Every test above passes even if the hours or the facts drop out of the prompt, so this one reads it."""
+    with db.company(shop) as t:
+        t.c.execute(d.companies.update().where(d.companies.c.id == shop).values(closed=["2026-12-24", "2027-02-15"]))
+        company, facts = t.profile(), t.rows(d.facts)
+    script.plan(book(services), {"reply": "See you on Tuesday."})
+    number = ask(desk, shop, "I'm Jule Brandt, jule@mail.example. An inspection on Tuesday at 10:00, please.")
+    desk.visitor_writes(shop, number, "Thanks!")
+    desk.answer(shop, number)
+    told, *chat = script.asked[-1]
+    assert facts and all(x["text"] in told["content"] for x in facts)
+    for part in (company["name"], describe_hours(company["hours"]), *services, "name: Jule Brandt, email: jule@mail.example", "Standard inspection on Tuesday 2027-01-12 at 10:00"):
+        assert part in told["content"], part
+    assert "2027-02-15" in told["content"] and "2026-12-24" not in told["content"]  # closed days, without the past ones
+    assert [m["role"] for m in chat] == ["user", "assistant", "user"]
+    assert chat[-1]["content"] == "Thanks!"
+
+
+def test_every_try_counts_towards_the_ai_budget(db, desk, shop, script):
+    script.plan({"reply": "That costs 59 €."}, {"reply": "It costs 58 €."}, {"reply": "Which bike is it?"})
+    ask(desk, shop, "How much is it?")
+    assert rows(db, shop, d.conversations)[-1]["cost_usd"] == pytest.approx(0.003)
