@@ -270,7 +270,7 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
         chat.append({"role": "user" if m["author"] == "visitor" else "assistant", "content": m["text"]})
     desk = _Desk(s, checks)
     done = Decision("hand_over", reason="The agent did not reach an answer.")
-    invalid = 0
+    unreadable: list[str] = []
     kept: Move | None = None  # a move that is fine, while the model rewrites the text beside it
     for _ in range(MAX_CALLS):
         try:
@@ -283,11 +283,11 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
         done.calls += 1
         try:
             move = Move.model_validate_json(answer.text)
-        except ValidationError:
+        except ValidationError as exc:
+            unreadable.append(f"{answer.model}: " + ", ".join(sorted({f"{'.'.join(map(str, e['loc'])) or 'text'} {e['type']}" for e in exc.errors(include_input=False)})[:4]))  # never what it wrote
             if kept:
                 return desk.settle(kept, done)
             feedback, move = "That was not a valid move. Send all fields.", None
-            invalid += 1
         else:
             move.sources = [x.strip().upper() for x in move.sources]
             if kept:  # whatever comes back now, the booking or the handover itself is not lost
@@ -312,7 +312,9 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
             done.reason = f"The checks stopped the agent: {done.objections[-1]}"
             return done
         chat += [{"role": "assistant", "content": answer.text}, {"role": "user", "content": f"[system] {feedback}"}]
-    done.reason = f"The agent did not reach an answer. It looked at the calendar {desk.looks} times and sent {invalid} answers that were no valid move."
+    done.reason = f"The agent did not reach an answer. It looked at the calendar {desk.looks} times and sent {len(unreadable)} answers that were no valid move."
+    if unreadable:
+        done.reason += f" The last one: {unreadable[-1]}."
     return done
 
 
