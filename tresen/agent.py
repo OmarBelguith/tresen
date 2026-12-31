@@ -281,7 +281,7 @@ Upcoming bookings: {booking}"""
 
 
 ON_A_CALL = ("\n- This is a phone call: your reply is read aloud, and what the visitor says was written down by a machine, so names may be misspelt. Use one or two short sentences "
-             "and offer at most two times. For a booking ask for the name and a phone number, not an email address.")
+             "and offer at most two times, together with the name of the service they are for. If the visitor describes a problem and several services could be meant, ask which one before you offer or book anything. For a booking ask for the name and a phone number, not an email address.")
 
 
 def describe_hours(hours: dict) -> str:
