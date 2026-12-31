@@ -347,6 +347,7 @@ class _Desk:
     def __init__(self, s: Situation, checks: bool):
         self.s, self.checks = s, checks
         self.asked_again = False  # whether the model had to confirm a second booking of one service
+        self.sent_back_to_day = False  # whether the model was told once that the visitor asked for another day
         self.looks = 0
         self.shown = ""  # free times the model has been given in this turn
         self.looked: dict[date, list[bool]] = {}  # for each day it looked at, whether there was a free time, once per look
@@ -503,6 +504,21 @@ class _Desk:
                     return f"there are free times on {looked[0]:%A %Y-%m-%d}. Offer them, or say which part of the day is full."
         return None
 
+    def _passes_over_the_day(self, text: str) -> str | None:
+        """Times on Monday for someone who asked for Tuesday, without a word about Tuesday. Said once: the model may have a reason."""
+        today = self.s.now.date()
+        last = next((m["text"] for m in reversed(self.s.messages) if m["author"] == "visitor"), "")
+        wanted = named_days(last, today, HORIZON_DAYS)
+        offered = [x for dates in named_days(text, today, HORIZON_DAYS) for x in dates]
+        if self.sent_back_to_day or not self.shown or len(wanted) != 1 or _NOT.search(last) or not offered or not _CLOCK.search(text):
+            return None
+        booked = {b["local"].date() for b in self.s.bookings}
+        days = [x for x in wanted[0] if x >= today and self.s.company["hours"].get(DAYS[x.weekday()]) and x.isoformat() not in self.s.company["closed"]]
+        if not days or set(wanted[0]) & (set(offered) | booked):
+            return None
+        self.sent_back_to_day = True
+        return f"the visitor asked about {days[0]:%A %Y-%m-%d}. Look up that day, and offer its times or say that it has none."
+
     def start(self, move: Move) -> datetime | None:
         try:
             return datetime.fromisoformat(move.start or "").replace(tzinfo=self.s.now.tzinfo)
@@ -528,6 +544,8 @@ class _Desk:
             return f"\"{wrong[0]}\" does not exist: {wrong[1]:%Y-%m-%d} is a {wrong[1]:%A}. Check which day the visitor means."
         if full := self._wrong_about_full_days(text):
             return full
+        if other := self._passes_over_the_day(text):
+            return other
         listed = _amounts(company)
         totals = _totals(move.calculation, listed)
         if totals is None:
