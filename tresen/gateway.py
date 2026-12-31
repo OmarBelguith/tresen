@@ -122,6 +122,9 @@ class Gateway:
                     except json.JSONDecodeError as exc:
                         raise ModelUnavailable("The model service sent an answer that makes no sense.") from exc
                     if "error" not in data:
+                        usage = data.get("usage") or {}  # never what was said, only how long it took
+                        log.info("model %s took %d ms, tokens in %s, out %s, of these thinking %s", model, r.elapsed.total_seconds() * 1000, usage.get("prompt_tokens"),
+                                 usage.get("completion_tokens"), (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
                         return data, _cost(model, data.get("usage") or {})
                     reason = str(data["error"])[:200]
                 elif r.status_code in {400, 401, 402, 403, 404, 422}:
