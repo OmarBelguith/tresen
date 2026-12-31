@@ -13,7 +13,7 @@
 - **Answers** website chats and contact forms, in the visitor's language, from the facts you entered and nothing else.
 - **Books, moves and cancels** appointments in its own calendar, within your opening hours, holidays and notice time.
 - **Connects to Google Calendar or Outlook**, if you like: busy times there block bookings, and appointments appear there. See how to set up [Google](docs/google-calendar.md) or [Outlook](docs/outlook-calendar.md).
-- **Hands over** to a person for complaints, special requests and anything your facts do not cover.
+- **Hands over** to a person for complaints, special requests and anything your facts do not cover. Asking for a person ("agent", "human") always works, and it says that it is an AI when asked. Code does both, not the model.
 - **Learns from your team, when you say so.** After you answered something the agent did not know, one click offers your words as a new answer. You read and change it before the agent may use it.
 - **Starts in draft mode.** Your team approves each answer and booking until you switch it to live.
 - **Keeps contacts** with a simple pipeline, notes and one optional follow-up email.

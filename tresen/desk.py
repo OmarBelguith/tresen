@@ -123,7 +123,7 @@ class Desk:
             with self.db.company(company_id) as t:
                 conversation = t.one(d.conversations, conversation_id)
                 situation, seen = self._situation(t, conversation)
-                situation.calendar_problem = problem
+                situation.calendar_problem, situation.language = problem, conversation["language"]
                 switched_off = t.profile()["mode"] == "off"
             if conversation["status"] != "agent" or not situation.messages or situation.messages[-1]["author"] != "visitor":
                 return

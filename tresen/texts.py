@@ -43,6 +43,10 @@ _TEXTS = {
         "en": "This message was written by an AI assistant.",
         "de": "Diese Nachricht hat ein KI-Assistent geschrieben.",
         "fr": "Ce message a été rédigé par un assistant IA."},
+    "i_am_ai": {
+        "en": "I'm an AI assistant for {company}, not a person. If you'd rather have a colleague answer, write \"human\" and I'll pass your message on.",
+        "de": "Ich bin ein KI-Assistent von {company}, kein Mensch. Wenn Ihnen lieber jemand aus dem Team antworten soll, schreiben Sie „Mitarbeiter“, dann gebe ich Ihre Nachricht weiter.",
+        "fr": "Je suis un assistant IA de {company}, pas une personne. Si vous préférez qu'un collègue vous réponde, écrivez « conseiller » et je transmettrai votre message."},
     "demo_busy": {
         "en": "The AI of this free demo is busy right now. Please try again in a minute, or pick one of the questions below. They always work.",
         "de": "Die KI dieser kostenlosen Demo ist gerade ausgelastet. Bitte versuchen Sie es in einer Minute noch einmal oder wählen Sie unten eine Frage. Die gehen immer."},
