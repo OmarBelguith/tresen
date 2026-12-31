@@ -96,6 +96,13 @@ _PROMISES = re.compile(  # "I can email you the certificate", "a colleague will 
     rf"\b{_US} (?:(?:schicke|sende|maile|schicken|senden|mailen) ihnen|(?:rufe|rufen|ruft) sie\b[^.!?\n]{{0,30}}\b(?:an|zurück)\b|(?:melde mich|melden uns|meldet sich))|"
     r"\b(?:je|nous|quelqu['’]un|un collègue|une collègue)\b[^.!?\n]{0,20}\b(?:enverrai|enverrons|enverra|(?:r?appell|contact)er(?:ai|ons|a)|(?:peux|pouvons|peut) vous (?:envoyer|appeler|rappeler|contacter))\b", re.I)
 _LATER = re.compile(r"\b(?:when|once|as soon as|after|before|wenn(?! sie (?:möchten|wollen|mögen|wünschen))|sobald|nach|vor|bevor|quand|dès|après|avant)\b", re.I)  # "we will call you when it is ready" is how the company works
+_DOES_EN = r"(?:do|work (?:on|with)|repair|fix|service|offer|install|sell|buy|handle|support|provide|replace|carry|stock|rent|deliver|ship|travel|cover|clean|inspect|maintain|perform|treat|make|build)"
+_DOES_DE = r"(?:reparier|wart|biet|verkauf|kauf|install|montier|mach|führ|liefer|vermiet|verleih|tausch|reinig|arbeit|prüf|übernehm|bau|hol)\w*"
+_SAYS_WE_DO_NOT = re.compile(  # what the company does, not when: "we have no time on Tuesday" is a matter for the calendar
+    rf"\b(?:we|they)(?:(?:'re| are) (?:not able|unable) to| (?:currently |unfortunately )?(?:do not|don['’]t|cannot|can['’]t|can not|no longer|never|only|just)) (?:currently |also |actually |really )?{_DOES_EN}\b|"
+    rf"\bwir {_DOES_DE}\b[^.!?\n]*?\b(?:nicht|kein\w*|nur|ausschließlich)\b|\b{_DOES_DE} wir\b[^.!?\n]*?\b(?:nicht|kein\w*|nur|ausschließlich)\b|\bwir können\b[^.!?\n]*?\bnicht {_DOES_DE}|"
+    r"\bnous ne (?!sommes|savons|avons)\w+ (?:pas|que|plus)\b", re.I)
+_LIMIT = re.compile(r"\b(?:no|not|only|cannot|never|without|except|nicht|kein\w*|nur|ausschließlich|ohne|außer|pas|aucune?|seulement|uniquement|sauf|ne)\b|n['’]t\b", re.I)
 _ASKS_FOR_A_PERSON = {"en": "Asks for a person.", "de": "Möchte mit einem Menschen sprechen.", "fr": "Demande à parler à une personne."}
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
@@ -587,6 +594,9 @@ class _Desk:
         for link in [*_LINK.findall(text), *EMAIL.findall(text)]:
             if link.rstrip(".,").casefold() not in (company + self.said).casefold():
                 return f"{link} is not in the company information."
+        if self._says_no_without_a_fact(text, move.sources):
+            return ("no fact says that the company does not do this. A limit in a service's details counts for that service only. "
+                    "If a fact does say no, name it in sources. Otherwise do not say no: hand over, and say in reply only what you know.")
         if _CLAIMS_TO_BE_HUMAN.search(text):
             return "you are an AI assistant, so do not say that you are human."
         if move.move == "reply" and any(_PROMISES.search(x) and not _LATER.search(x) and not _NOT.search(x) for x in _sentences(text)):
@@ -627,6 +637,14 @@ class _Desk:
         backing = [cited[key] for key in sources if _is_favour(cited.get(key, ""))]
         return all(any(_CANCELLING.search(sentence) or not _CANCELLING.search(source) for source in backing)
                    for sentence in _sentences(text) if _is_favour(sentence) and not _NOT.search(sentence))
+
+    def _says_no_without_a_fact(self, text: str, sources: list[str]) -> bool:
+        """'We do not work on tankless heaters', because one service is for tanks only. What a service covers may be said with its name."""
+        backing = [f"{f['title']}: {f['text']}" for f in self.s.facts if f"F{f['id']}" in sources] + ([self.s.company["about"]] if "ABOUT" in sources else [])
+        if any(_LIMIT.search(x) for x in backing):
+            return False
+        names = [x["name"].casefold() for x in self.s.services if f"S{x['id']}" in sources]
+        return any(_SAYS_WE_DO_NOT.search(x) and not re.search(WEEKDAY, x, re.I) and not _CLOCK.search(x) and not any(n in x.casefold() for n in names) for x in _sentences(text))
 
     def _turned_down(self, amount: str, text: str, prices: set[str]) -> bool:
         """'It is not 59 €, it costs 79 €' may repeat the visitor's price, next to a real one."""
