@@ -51,6 +51,21 @@ def wrong_weekday(text: str, today: date) -> tuple[str, date] | None:
     return None
 
 
+_NEXT = re.compile(rf"\b(?:next|nächste[nrsm]?|kommende[nrsm]?) ({_any(_WEEKDAYS)})\b|\b({_any(_WEEKDAYS)}) (?:prochain|next week|nächste woche)\b", re.I)
+
+
+def bare_weekday(text: str) -> str:
+    """The first weekday that comes without its date."""
+    m = _BARE.search(_ON.sub(" ", _NAMED.sub(" ", text)))
+    return m[0] if m else ""
+
+
+def next_week(text: str, today: date) -> set[date]:
+    """"Next Thursday" is the one after this Sunday, so on a Thursday it is not today."""
+    monday = today + timedelta(days=7 - today.weekday())
+    return {monday + timedelta(days=_WEEKDAYS[(m[1] or m[2]).casefold()]) for m in _NEXT.finditer(text)}
+
+
 def named_days(text: str, today: date, ahead: int = 14) -> list[list[date]]:
     """For each day a text names, the dates it can be. "Tuesday" alone may be this week's or next week's."""
     found = [[day] for m in _ON.finditer(text) if (day := _date(m, today))]

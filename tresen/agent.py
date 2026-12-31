@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .calendar import DAYS, HORIZON_DAYS, free_slots
-from .days import WEEKDAY, named_days, wrong_weekday
+from .days import WEEKDAY, bare_weekday, named_days, next_week, wrong_weekday
 from .gateway import CapReached, Gateway, ModelUnavailable
 from .texts import american
 from .texts import text as fixed_text
@@ -281,7 +281,7 @@ Upcoming bookings: {booking}"""
 
 
 ON_A_CALL = ("\n- This is a phone call: your reply is read aloud, and what the visitor says was written down by a machine, so names may be misspelt. Use one or two short sentences "
-             "and offer at most two times, together with the name of the service they are for. If the visitor describes a problem and several services could be meant, ask which one before you offer or book anything. For a booking ask for the name and a phone number, not an email address.")
+             "and offer at most two times, together with the date, such as Thursday, January 7, and the name of the service they are for. Something that is broken, leaks or no longer works needs a repair, not maintenance. If the visitor describes a problem and several services could be meant, ask which one before you offer or book anything. For a booking ask for the name and a phone number, not an email address.")
 
 
 def describe_hours(hours: dict) -> str:
@@ -413,7 +413,7 @@ class _Desk:
             last.append(m["text"])
             if m["author"] != "visitor":
                 break
-        named = {x for text in last for dates in named_days(text, today) for x in dates if x >= today}
+        named = next_week(last[0], today) or {x for text in last for dates in named_days(text, today) for x in dates if x >= today}
         coming = (today + timedelta(days=n) for n in range(15))
         days = sorted(named or [x for x in coming if self.s.company["hours"].get(DAYS[x.weekday()]) and x.isoformat() not in self.s.company["closed"]])[:READY_DAYS]
         by_length: dict[int, list[dict]] = {}
@@ -502,6 +502,8 @@ class _Desk:
                     "Only if they clearly asked for one more, such as for a second bike, send the same booking again.")
         if len(self.s.bookings) >= MAX_BOOKINGS:
             return "that is more bookings than you may make for one visitor. Hand over."
+        if self.s.call and self.checks and not self._heard_of(service):
+            return f"the visitor has not heard yet that this would be a {service['name']}. Ask whether that is what they need."
         details = self.details(move)
         if not details["name"] or not (details["email"] or details["phone"]):
             return "a booking needs a name and an email address or phone number. Ask the visitor."
@@ -512,6 +514,11 @@ class _Desk:
                 if details[key] and details[key] != self.s.contact.get(key) and not self._said(details[key], key):
                     return f"the visitor never wrote the {key} \"{details[key]}\"."
         return self._free(move, service)
+
+    def _heard_of(self, service: dict) -> bool:
+        """Whether its name came up in the call, which leaves nothing to read again before a booking is made."""
+        chat = set(re.findall(r"\w{3,}", "\n".join(m["text"] for m in self.s.messages).casefold()))
+        return len(self.s.services) == 1 or set(re.findall(r"\w{3,}", service["name"].casefold())) <= chat
 
     def _said(self, value: str, key: str) -> bool:
         if key == "phone":
@@ -600,6 +607,8 @@ class _Desk:
             return "you have not looked at the calendar for this answer. Look up the times first."
         if wrong := wrong_weekday(text, s.now.date()):
             return f"\"{wrong[0]}\" does not exist: {wrong[1]:%Y-%m-%d} is a {wrong[1]:%A}. Check which day the visitor means."
+        if s.call and not s.bookings and _CLOCK.search(text) and self.shown and (day := bare_weekday(text)):
+            return f"it is not clear which {day} is meant. Say the date with it, such as Thursday, January 7."
         if full := self._wrong_about_full_days(text):
             return full
         if other := self._passes_over_the_day(text):

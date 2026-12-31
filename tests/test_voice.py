@@ -1,6 +1,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from tresen import db as d
 from tresen import voice
 from tresen.app import create_app
+from tresen.days import next_week
 from tresen.gateway import Gateway
 
 from .conftest import rows
@@ -92,7 +94,7 @@ def look(services):
 
 
 def test_a_booking_that_comes_twice_is_made_once(phone, script, db, shop, services):
-    words = "Tuesday January 12 at 10:00 please, Jo Miller, 0170 1234567"
+    words = f"{next(iter(services))}, Tuesday January 12 at 10:00 please, Jo Miller, 0170 1234567"
     script.plan(look(services), booking(services), look(services), booking(services), booking(services), booking(services))
     first = phone.hear(words)
     assert "You're booked" in first and "just tell me" in first
@@ -175,7 +177,7 @@ def test_the_call_page_may_reach_the_voice_service_and_others_may_not(phone):
 
 
 def test_a_caller_need_not_wait_for_a_second_question_to_the_model(phone, script, db, shop, services):
-    script.plan({"reply": "On Tuesday I have 10:00 or 14:00. Which one suits you?"}, booking(services))
+    script.plan({"reply": "On Tuesday, January 12 I have 10:00 or 14:00. Which one suits you?"}, booking(services))
     assert "10:00" in phone.hear("Do you have time on Tuesday?")
     asked = script.asked[0][-1]["content"]
     assert asked.startswith("Do you have time on Tuesday?") and "Tuesday 2027-01-" in asked and "Friday" not in asked and len(script.asked) == 1
@@ -183,7 +185,7 @@ def test_a_caller_need_not_wait_for_a_second_question_to_the_model(phone, script
 
 
 def test_times_that_are_taken_are_still_stopped_on_a_call(phone, script, db, shop):
-    script.plan({"reply": "Tuesday at 23:00 is free."}, {"reply": "Which day suits you?"})
+    script.plan({"reply": "Tuesday, January 12 at 23:00 is free."}, {"reply": "Which day suits you?"})
     assert phone.hear("Do you have time on Tuesday?") == "Which day suits you?"
     assert "not in the company information or the free times" in script.asked[1][-1]["content"]
 
@@ -223,3 +225,22 @@ def test_calls_can_have_a_faster_model_and_fall_back_to_the_usual_one(monkeypatc
     gateway = Gateway("usual", client=httpx.Client(transport=httpx.MockTransport(answer)))
     gateway.quick = quick
     assert gateway.complete([{"role": "user", "content": "x"}], "s", {}).text == "ok" and models == asked
+
+
+def test_a_caller_hears_the_date_of_an_offered_time(phone, script):
+    script.plan({"reply": "Tuesday at 10:00 is free."}, {"reply": "Tuesday, January 12 at 10:00 is free."})
+    assert phone.hear("Do you have time on Tuesday?") == "Tuesday, January 12 at 10:00 is free."
+    assert "which Tuesday is meant" in script.asked[1][-1]["content"]
+
+
+def test_nothing_is_booked_that_the_caller_has_not_heard_of(phone, script, db, shop, services):
+    script.plan(booking(services), {"reply": "Would that be for a repair?"})
+    before = len(rows(db, shop, d.bookings))
+    assert phone.hear("My thing is broken. January 12 at 10:00, Jo Miller, 0170 1234567") == "Would that be for a repair?"
+    assert len(rows(db, shop, d.bookings)) == before and "has not heard yet" in script.asked[1][-1]["content"]
+
+
+def test_next_thursday_is_not_today():
+    thursday = date(2026, 12, 31)
+    assert next_week("Can I come next Thursday, or next friday?", thursday) == {date(2027, 1, 7), date(2027, 1, 8)}
+    assert next_week("Nächsten Montag?", thursday) == {date(2027, 1, 4)} and not next_week("On Thursday", thursday)
