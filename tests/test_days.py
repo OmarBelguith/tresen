@@ -108,3 +108,22 @@ def test_a_full_day_may_be_called_full():
     checks = _Desk(s, True)
     checks.look_up(Move.model_validate({**EMPTY, "move": "look_up_times", "service_id": 1, "from_date": "2027-01-12", "to_date": "2027-01-13"}))
     assert checks._wrong_about_full_days("Tuesday is fully booked, but Wednesday has free times.") is None
+
+
+def test_a_model_that_keeps_looking_is_told_to_answer(db, desk, shop, script, services):
+    look = {"move": "look_up_times", "service_id": services["Standard inspection"], "from_date": "2027-01-12", "to_date": "2027-01-12"}
+    script.plan(look, look, {"reply": "Tuesday, January 12 is free at 14:30 or 15:30."})
+    desk.answer(shop, desk.start(shop, "Is Tuesday free?"))
+    assert "already looked" not in script.asked[1][-1]["content"]
+    assert "Do not look again" in script.asked[2][-1]["content"]
+    script.plan(*[look] * 7)
+    number = desk.start(shop, "Is Tuesday free?")
+    desk.answer(shop, number)
+    with db.company(shop) as t:
+        assert "looked at the calendar 7 times" in t.one(d.conversations, number)["reason"]
+
+
+def test_the_prompt_lists_the_coming_days(db, desk, shop, script):
+    script.plan({"reply": "Hello!"})
+    desk.answer(shop, desk.start(shop, "Hi"))
+    assert "Coming days: Tue 2027-01-12, Wed 2027-01-13" in script.asked[0][0]["content"]
