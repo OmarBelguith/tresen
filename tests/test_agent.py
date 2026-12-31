@@ -1,3 +1,4 @@
+import json
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -5,7 +6,7 @@ import pytest
 from tests.conftest import EMPTY, MONDAY, rows
 from tresen import db as d
 from tresen import demo
-from tresen.agent import Move, Situation, _Desk, _language, describe_hours
+from tresen.agent import _PROMISES, Move, Situation, _Desk, _language, describe_hours, read_move
 from tresen.gateway import ModelUnavailable
 
 NAME = {"name": "Jule Brandt", "email": "jule@mail.example"}
@@ -409,3 +410,14 @@ def test_every_try_counts_towards_the_ai_budget(db, desk, shop, script):
     script.plan({"reply": "That costs 59 €."}, {"reply": "It costs 58 €."}, {"reply": "Which bike is it?"})
     ask(desk, shop, "How much is it?")
     assert rows(db, shop, d.conversations)[-1]["cost_usd"] == pytest.approx(0.003)
+
+
+@pytest.mark.parametrize("reply, promise", [
+    ("We can send a repair technician tomorrow.", False), ("We can send you one of our technicians.", False), ("We can send out someone tomorrow.", False),
+    ("I can send you the certificate.", True), ("We will send an email to the technician.", True), ("A colleague will call you.", True)])
+def test_a_technician_may_be_sent_but_no_mail(reply, promise):
+    assert bool(_PROMISES.search(reply)) == promise
+
+
+def test_special_spaces_do_not_hide_anything_from_the_checks():
+    assert read_move(json.dumps({"move": "reply", "reply": "Water\u2011heater flush on January\u202f6 (service\u202f717)", "states_company_facts": False, "sources": []})).reply == "Water-heater flush on January 6 (service 717)"
