@@ -25,6 +25,7 @@ from .texts import text as fixed_text
 MAX_CALLS = 7
 MAX_OBJECTIONS = 3
 HISTORY = 40
+READY_DAYS = 4  # whose free times a caller's question brings along
 MAX_BOOKINGS = 3  # upcoming ones per conversation
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?<![\w/.-])(?:(?:\+|00|0)[\d ()/\-]{6,}\d|(?:1[ .-]?)?(?:\([2-9]\d\d\)|[2-9]\d\d)[ .-]?\d{3}[ .-]?\d{4}(?!\d))")  # the second kind is American
@@ -320,6 +321,8 @@ def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
     for m in s.messages[-HISTORY:]:
         chat.append({"role": "user" if m["author"] == "visitor" else "assistant", "content": m["text"]})
     desk = _Desk(s, checks)
+    if s.call and (times := desk.times_ahead()):
+        chat[-1] = {**chat[-1], "content": f"{chat[-1]['content']}\n\n[system] {times}"}
     done = Decision("hand_over", reason="The agent did not reach an answer.")
     unreadable: list[str] = []
     kept: Move | None = None  # a move that is fine, while the model rewrites the text beside it
@@ -377,6 +380,7 @@ class _Desk:
         self.asked_again = False  # whether the model had to confirm a second booking of one service
         self.sent_back_to_day = False  # whether the model was told once that the visitor asked for another day
         self.looks = 0
+        self.ready = ""  # free times that were read before the model asked
         self.shown = ""  # free times the model has been given in this turn
         self.looked: dict[date, list[bool]] = {}  # for each day it looked at, whether there was a free time, once per look
         self.said = "\n".join(m["text"] for m in s.messages if m["author"] == "visitor")
@@ -399,6 +403,32 @@ class _Desk:
         if moving:  # its own old time does not stand in the way
             busy.remove((moving["from"], moving["until"]))
         return free_slots(self.s.company, service["minutes"], busy, first, last, self.s.now)
+
+    def times_ahead(self) -> str:
+        """Free times on the days this is about, before the model asks for them: on a phone, every question to the model is a pause."""
+        if self.s.calendar_problem or self.s.messages[-1]["author"] != "visitor":
+            return ""
+        today, last = self.s.now.date(), []
+        for m in reversed(self.s.messages):  # the last thing the visitor said, and what the agent offered before it
+            last.append(m["text"])
+            if m["author"] != "visitor":
+                break
+        named = {x for text in last for dates in named_days(text, today) for x in dates if x >= today}
+        coming = (today + timedelta(days=n) for n in range(15))
+        days = sorted(named or [x for x in coming if self.s.company["hours"].get(DAYS[x.weekday()]) and x.isoformat() not in self.s.company["closed"]])[:READY_DAYS]
+        by_length: dict[int, list[dict]] = {}
+        for x in self.s.services:
+            by_length.setdefault(x["minutes"], []).append(x)
+        lines = []
+        for alike in by_length.values():
+            lines.append(f"{', '.join(x['name'] for x in alike)}:")
+            for day in days:
+                free = self.slots(alike[0], day, day)
+                self.looked.setdefault(day, []).append(bool(free))
+                lines.append(f"{day:%A %Y-%m-%d}: " + (" ".join(f"{at:%H:%M}" for at in free) or "nothing free"))
+        self.ready = "\n".join(lines) if days and lines else ""
+        self.shown = self.ready
+        return f"The calendar was read just now. Free start times:\n{self.ready}\nUse look_up_times only for other days, or to move a booking." if self.ready else ""
 
     def look_up(self, move: Move) -> str:
         self.looks += 1
@@ -658,7 +688,7 @@ class _Desk:
         return amount in _numbers(self.said) and any(n in prices for n in named) and all(_NOT.search(c) for c in clauses)
 
     def settle(self, move: Move, d: Decision) -> Decision:
-        d.move, d.reason, d.looked_up = move.move, (move.reason or "").strip(), bool(self.shown)
+        d.move, d.reason, d.looked_up = move.move, (move.reason or "").strip(), self.shown != self.ready or bool(self.ready and _CLOCK.search(move.reply or ""))
         d.contact = {k: v for k, v in self.details(move).items() if v and v != self.s.contact.get(k) and self._said(v, k) and (k != "name" or _NAME.fullmatch(v))}
         d.text = _ID.sub("", re.sub(r"\*\*(.+?)\*\*", r"\1", move.reply or "")).strip()
         d.not_booked = "" if d.text else self._other_wish(move)

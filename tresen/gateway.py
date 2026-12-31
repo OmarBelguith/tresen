@@ -24,6 +24,7 @@ PRICES = {"anthropic/claude-haiku-5.5": (0.10, 0.50), "openai/gpt-6-luna": (0.10
           "mistralai/mistral-5-nano": (0.0525, 0.15), "mistral/mistral-5-nano": (0.105, 0.30), "openai/gpt-oss-120b": (0.35, 0.75),
           "mistral-5-flash": (0.21, 0.60), "mistral-5-nano": (0.105, 0.30)}  # the last two: straight from Mistral
 OWN_TEMPERATURE = {"mistral-5-nano", "mistral/mistral-5-nano", "mistralai/mistral-5-nano"}  # these refuse a request that sets one
+ALWAYS_THINK = {"mistral/mistral-5-nano", "mistralai/mistral-5-nano", "openai/gpt-oss-120b"}  # most of what these write is thoughts nobody reads
 UNLISTED_PRICE = (10.0, 50.0)  # a model without a price is treated as expensive, never as free
 MAX_OUTPUT_TOKENS = 1500
 IMAGE_TOKENS = 3000
@@ -70,6 +71,7 @@ class Gateway:
         self.api_key = api_key or os.environ.get("TRESEN_MODEL_KEY") or os.environ.get("OPENROUTER_API_KEY") or ""
         self.client = client or httpx.Client(timeout=120)
         self.retries = retries
+        self.quick = False  # someone is on the phone, so think little
         self.backups = [x.strip() for x in os.environ.get("TRESEN_MODEL_BACKUPS", "").split(",") if x.strip()]
 
     def body(self, messages: list[dict], schema_name: str, schema: dict, model: str | None = None) -> dict:
@@ -102,6 +104,10 @@ class Gateway:
         finally:
             self.budget.settle(reservation, cost)
 
+    def _effort(self, model: str) -> dict:
+        known = self.base_url.startswith(("https://openrouter.ai/", "https://ai-gateway.vercel.sh/"))  # others may refuse a field they do not know
+        return {"reasoning": {"effort": "low"}} if self.quick and known and model in ALWAYS_THINK else {}
+
     def _post(self, body: dict) -> tuple[dict, float]:
         """Asks the model, then the backups when it is busy, and then waits before the next round."""
         reason, wait = "", 0.0
@@ -110,8 +116,9 @@ class Gateway:
                 time.sleep(wait)
             wait = min(2 ** attempt, 8)
             for model in dict.fromkeys([body["model"], *self.backups]):
+                began = time.monotonic()
                 try:
-                    r = self.client.post(f"{self.base_url}/chat/completions", json=_for_model(body, model),
+                    r = self.client.post(f"{self.base_url}/chat/completions", json={**_for_model(body, model), **self._effort(model)},
                                          headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
                 except httpx.HTTPError as exc:
                     reason = type(exc).__name__
@@ -123,7 +130,7 @@ class Gateway:
                         raise ModelUnavailable("The model service sent an answer that makes no sense.") from exc
                     if "error" not in data:
                         usage = data.get("usage") or {}  # never what was said, only how long it took
-                        log.info("model %s took %d ms, tokens in %s, out %s, of these thinking %s", model, r.elapsed.total_seconds() * 1000, usage.get("prompt_tokens"),
+                        log.info("model %s took %d ms, tokens in %s, out %s, of these thinking %s", model, (time.monotonic() - began) * 1000, usage.get("prompt_tokens"),
                                  usage.get("completion_tokens"), (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
                         return data, _cost(model, data.get("usage") or {})
                     reason = str(data["error"])[:200]

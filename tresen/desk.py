@@ -172,7 +172,9 @@ class Desk:
                 if switched_off:
                     raise ModelUnavailable("The AI is switched off.")
                 written = self.ready(situation).get(situation.messages[-1]["text"]) if situation.company["demo_until"] else None
-                decision = decide(situation, Prepared(written, conversation["language"]) if written else self.gateway(company_id), self.checks)
+                gateway = Prepared(written, conversation["language"]) if written else self.gateway(company_id)
+                gateway.quick = situation.call
+                decision = decide(situation, gateway, self.checks)
             except (CapReached, ModelUnavailable) as exc:
                 if situation.company["demo_until"] and not switched_off:  # nobody is there to take over
                     decision = Decision("reply", conversation["language"], text("demo_busy", conversation["language"], situation.call))

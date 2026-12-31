@@ -2,12 +2,14 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from tresen import db as d
 from tresen import voice
 from tresen.app import create_app
+from tresen.gateway import Gateway
 
 from .conftest import rows
 
@@ -170,3 +172,39 @@ def test_the_call_page_may_reach_the_voice_service_and_others_may_not(phone):
     assert "wss://api.elevenlabs.io" in phone.client.get(f"/call/{phone.slug}").headers["content-security-policy"]
     assert "wss://api.elevenlabs.io" in phone.client.get("/call").headers["content-security-policy"]
     assert "elevenlabs" not in phone.client.get(f"/chat/{phone.slug}").headers["content-security-policy"]
+
+
+def test_a_caller_need_not_wait_for_a_second_question_to_the_model(phone, script, db, shop, services):
+    script.plan({"reply": "On Tuesday I have 10:00 or 14:00. Which one suits you?"}, booking(services))
+    assert "10:00" in phone.hear("Do you have time on Tuesday?")
+    asked = script.asked[0][-1]["content"]
+    assert asked.startswith("Do you have time on Tuesday?") and "Tuesday 2027-01-" in asked and "Friday" not in asked and len(script.asked) == 1
+    assert [m["detail"]["looked_up"] for m in rows(db, shop, d.messages) if m["detail"].get("move") == "reply"] == [True]
+
+
+def test_times_that_are_taken_are_still_stopped_on_a_call(phone, script, db, shop):
+    script.plan({"reply": "Tuesday at 23:00 is free."}, {"reply": "Which day suits you?"})
+    assert phone.hear("Do you have time on Tuesday?") == "Which day suits you?"
+    assert "not in the company information or the free times" in script.asked[1][-1]["content"]
+
+
+def test_a_written_chat_still_looks_up_the_times_itself(desk, shop, script):
+    script.plan({"reply": "Which day suits you?"})
+    desk.answer(shop, desk.start(shop, "Do you have time on Tuesday?"))
+    assert script.asked[0][-1]["content"] == "Do you have time on Tuesday?" and not script.quick
+
+
+@pytest.mark.parametrize("url, model, quick, sent", [
+    ("https://ai-gateway.vercel.sh/v1", "mistral/mistral-5-nano", True, {"effort": "low"}), ("https://ai-gateway.vercel.sh/v1", "mistral/mistral-5-nano", False, None),
+    ("https://openrouter.ai/api/v1", "anthropic/claude-haiku-5.5", True, None), ("http://localhost:11434/v1", "openai/gpt-oss-120b", True, None)])
+def test_models_that_always_think_think_little_on_a_call(url, model, quick, sent):
+    bodies = []
+
+    def answer(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}], "usage": {}})
+
+    gateway = Gateway(model, base_url=url, client=httpx.Client(transport=httpx.MockTransport(answer)))
+    gateway.quick = quick
+    gateway.complete([{"role": "user", "content": "x"}], "s", {})
+    assert bodies[0].get("reasoning") == sent
