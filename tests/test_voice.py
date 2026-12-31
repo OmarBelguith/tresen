@@ -1,4 +1,5 @@
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -116,6 +117,21 @@ def test_nothing_unapproved_is_said_in_draft_mode(phone, script, db, shop):
         c.execute(d.companies.update().where(d.companies.c.id == shop).values(mode="draft"))
     script.plan({"reply": "Secret draft."})
     assert "Secret" not in phone.hear("Hello")
+
+
+def test_a_phone_number_in_words_is_understood(phone, script, db, shop):
+    phone.hear("agent")
+    phone.hear("agent", "It's five one two, five five five, zero one nine nine")
+    assert any(c["phone"] == "5125550199" for c in rows(db, shop, d.contacts))
+    assert voice.digits("plus four nine, eins sieben null eins zwei drei") == "+49170123"
+    assert voice.digits("One of the two, or three at four") == "One of the two, or three at four"
+
+
+def test_a_long_answer_is_bridged_and_not_cut_short(phone, script, monkeypatch):
+    monkeypatch.setattr(voice, "FIRST_WORDS", 0.05)
+    script.before = lambda: time.sleep(0.4)
+    script.plan({"reply": "Good morning."})
+    assert phone.hear("Hello") == "I'm still checking. Good morning."
 
 
 def test_silence_costs_nothing(phone, script, db, shop):

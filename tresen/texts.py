@@ -73,6 +73,7 @@ _TEXTS = {
         "de": "Danke. Das habe ich für das Team notiert.",
         "fr": "Merci. Je l'ai noté pour mes collègues."},
     "still_there_call": {"en": "Are you still there?", "de": "Sind Sie noch da?", "fr": "Êtes-vous toujours là ?"},
+    "hold_on_call": {"en": "I'm still checking.", "de": "Ich schaue noch nach.", "fr": "Je vérifie encore."},
     "sorry_call": {
         "en": "I'm sorry, I can't answer right now. Please try again in a moment.",
         "de": "Entschuldigung, ich kann gerade nicht antworten. Bitte versuchen Sie es gleich noch einmal.",

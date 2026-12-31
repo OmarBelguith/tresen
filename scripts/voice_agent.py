@@ -25,9 +25,10 @@ def agent(url: str, language: str, secret_id: str, minutes: int, calls_a_day: in
                 "first_message": "{{greeting}}", "language": language,
                 "dynamic_variables": {"dynamic_variable_placeholders": {"greeting": "Hello, this is the AI assistant. This call is recorded."}},
                 "prompt": {"prompt": "Tresen decides what to say. It does not read this.", "llm": "custom-llm",
+                           "backup_llm_config": {"preference": "disabled"}, "cascade_timeout_seconds": 15,  # no other model may answer, its words would be unchecked
                            "custom_llm": {"url": f"{url}/api/public/voice/v1", "model_id": "tresen", "api_type": "chat_completions", "api_key": {"secret_id": secret_id}}}},
             "tts": {"model_id": "eleven_flash_v2" if language == "en" else "eleven_flash_v2_5"},
-            "turn": {"speculative_turn": False, "soft_timeout_config": {"timeout_seconds": 2.0, "message": FILLER[language]}},
+            "turn": {"speculative_turn": False, "soft_timeout_config": {"timeout_seconds": 2.0, "message": FILLER[language], "pause_after_filler": True}},
             "conversation": {"max_duration_seconds": minutes * 60}},
         "platform_settings": {
             "overrides": {"custom_llm_extra_body": True},  # tells Tresen which call this is
