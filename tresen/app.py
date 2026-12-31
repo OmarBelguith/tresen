@@ -236,7 +236,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         framing = "*" if path.startswith("/chat/") else "'none'"
         if not path.startswith("/api/docs"):
             styles = " 'unsafe-inline'" if path == "/" else ""  # the dashboard's component library adds style elements
-            sound = " script-src 'self' blob:; connect-src 'self' https://api.elevenlabs.io wss://api.elevenlabs.io; media-src 'self' blob:;" if path.startswith("/call/") else ""
+            sound = " script-src 'self' blob:; connect-src 'self' https://api.elevenlabs.io wss://api.elevenlabs.io; media-src 'self' blob:;" if path == "/call" or path.startswith("/call/") else ""
             response.headers["Content-Security-Policy"] = f"default-src 'self';{sound} style-src 'self'{styles}; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
         if path.startswith("/web/") or path == "/":
             response.headers["Cache-Control"] = "no-cache"  # ask each time, so that an update shows at once
@@ -721,6 +721,13 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     def chat_page(slug: str):
         company_by(slug)
         return FileResponse(WEB / "chat.html")
+
+    @app.get("/call")
+    def any_call_page():
+        """For whoever is signed in. The page opens a demo first where nobody is, if this server offers demos."""
+        if not calls:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(WEB / "call.html")
 
     @app.get("/call/{slug}")
     def call_page(slug: str):

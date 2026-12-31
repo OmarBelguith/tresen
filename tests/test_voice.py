@@ -155,7 +155,7 @@ def test_calls_are_off_without_settings(client, db, shop):
     with db.company(shop) as t:
         slug = t.profile()["slug"]
     assert client.post(f"/api/public/{slug}/calls", json={}).status_code == 404
-    assert client.get(f"/call/{slug}").status_code == 404
+    assert client.get(f"/call/{slug}").status_code == client.get("/call").status_code == 404
 
 
 def test_a_code_keeps_strangers_from_using_up_the_minutes(db, desk, shop, monkeypatch, phone):
@@ -168,4 +168,5 @@ def test_a_code_keeps_strangers_from_using_up_the_minutes(db, desk, shop, monkey
 
 def test_the_call_page_may_reach_the_voice_service_and_others_may_not(phone):
     assert "wss://api.elevenlabs.io" in phone.client.get(f"/call/{phone.slug}").headers["content-security-policy"]
+    assert "wss://api.elevenlabs.io" in phone.client.get("/call").headers["content-security-policy"]
     assert "elevenlabs" not in phone.client.get(f"/chat/{phone.slug}").headers["content-security-policy"]
