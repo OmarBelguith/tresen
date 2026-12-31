@@ -66,7 +66,7 @@ def test_a_question_is_answered_aloud(phone, script, db, shop):
     script.plan({"reply": "Hello, how can I help?"})
     assert phone.hear("Hi there") == "Hello, how can I help?"
     system = script.asked[0][0]["content"]
-    assert "read aloud" in system and "phone number, not an email" in system
+    assert "read aloud" in system and "phone number, not an email" in system and "name of the service" in system
     assert [m["role"] for m in script.asked[0]] == ["system", "user"]  # some models refuse a chat that begins with the assistant
 
 
