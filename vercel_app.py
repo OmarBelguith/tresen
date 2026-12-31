@@ -17,6 +17,7 @@ if not own_key:
     env["TRESEN_MODEL_URL"] = "https://ai-gateway.vercel.sh/v1"
     env.setdefault("TRESEN_MODEL", "mistral/mistral-5-nano")  # passes the evals and is open to Vercel's free plan
     env.setdefault("TRESEN_MODEL_BACKUPS", "openai/gpt-oss-120b")  # that plan allows only a few calls per minute and model
+    env.setdefault("TRESEN_CALL_MODEL", "openai/gpt-oss-120b")  # answers in about a second, Nano in one to five
 
 app: FastAPI = create_app(Database(with_own_role(env["DATABASE_URL"], secret)), work=False, inline=True)
 
