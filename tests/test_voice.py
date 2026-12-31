@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from tresen import db as d
 from tresen import voice
 from tresen.app import create_app
-from tresen.days import next_week
+from tresen.days import add_dates, in_next_week
 from tresen.gateway import Gateway
 
 from .conftest import rows
@@ -228,9 +228,24 @@ def test_calls_can_have_a_faster_model_and_fall_back_to_the_usual_one(monkeypatc
 
 
 def test_a_caller_hears_the_date_of_an_offered_time(phone, script):
-    script.plan({"reply": "Tuesday at 10:00 is free."}, {"reply": "Tuesday, January 12 at 10:00 is free."})
-    assert phone.hear("Do you have time on Tuesday?") == "Tuesday, January 12 at 10:00 is free."
-    assert "which Tuesday is meant" in script.asked[1][-1]["content"]
+    script.plan({"reply": "Tuesday at 10:00 is free."})
+    assert phone.hear("Do you have time on Tuesday?") == "Tuesday, 12 January at 10:00 is free."
+
+
+def test_a_caller_is_not_left_guessing_which_day(phone, script):
+    script.plan({"reply": "Friday at 10:00 is free."}, {"reply": "Which day suits you?"})
+    assert phone.hear("Do you have time on Tuesday?") == "Which day suits you?"
+    assert "which Friday is meant" in script.asked[1][-1]["content"]
+
+
+def test_dates_are_added_only_where_they_are_missing():
+    today, days = date(2026, 12, 31), [date(2027, 1, 7), date(2027, 1, 8)]
+    def add(text):
+        return add_dates(text, days, today, lambda x: f"January {x.day}")
+    assert add("Thursday afternoon at 1:00 PM or Friday at 9:00 AM") == ("Thursday afternoon, January 7 at 1:00 PM or Friday, January 8 at 9:00 AM", "")
+    assert add("Thursday, January 7 at 1:00 PM") == ("Thursday, January 7 at 1:00 PM", "")
+    assert add("January 7 at 1:00 PM. Is Thursday fine?") == ("January 7 at 1:00 PM. Is Thursday fine?", "")
+    assert add("Monday at 1:00 PM")[1] == "Monday"
 
 
 def test_nothing_is_booked_that_the_caller_has_not_heard_of(phone, script, db, shop, services):
@@ -242,5 +257,6 @@ def test_nothing_is_booked_that_the_caller_has_not_heard_of(phone, script, db, s
 
 def test_next_thursday_is_not_today():
     thursday = date(2026, 12, 31)
-    assert next_week("Can I come next Thursday, or next friday?", thursday) == {date(2027, 1, 7), date(2027, 1, 8)}
-    assert next_week("Nächsten Montag?", thursday) == {date(2027, 1, 4)} and not next_week("On Thursday", thursday)
+    assert in_next_week("Can I come next Thursday, or next friday?", thursday) == {date(2027, 1, 7), date(2027, 1, 8)}
+    assert in_next_week("Nächsten Montag?", thursday) == {date(2027, 1, 4)} and not in_next_week("On Thursday", thursday)
+    assert len(in_next_week("Sometime next week?", thursday)) == 7 and date(2027, 1, 4) in in_next_week("Sometime next week?", thursday)
