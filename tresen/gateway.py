@@ -27,6 +27,7 @@ OWN_TEMPERATURE = {"mistral-5-nano", "mistral/mistral-5-nano", "mistralai/mistra
 ALWAYS_THINK = {"mistral/mistral-5-nano", "mistralai/mistral-5-nano", "openai/gpt-oss-120b"}  # most of what these write is thoughts nobody reads
 UNLISTED_PRICE = (10.0, 50.0)  # a model without a price is treated as expensive, never as free
 MAX_OUTPUT_TOKENS = 1500
+QUICK_TOKENS = 500  # an answer has about 120, so more than this is a model lost in thought
 IMAGE_TOKENS = 3000
 BUSY_WAIT, LONGEST_WAIT = 5.0, 10.0  # seconds before asking a busy service again
 
@@ -83,6 +84,9 @@ class Gateway:
     def complete(self, messages: list[dict], schema_name: str, schema: dict, model: str | None = None) -> Reply:
         body = self.body(messages, schema_name, schema, model)
         reservation = self.budget.reserve(max(_most({**body, "model": m}) for m in [body["model"], *self.backups]))
+        ramble = self.quick and self._effort(body["model"]) and self.backups
+        if ramble:
+            body["max_tokens"] = QUICK_TOKENS
         cost = 0.0
         started = time.monotonic()
         try:
@@ -92,7 +96,10 @@ class Gateway:
                 choice = data["choices"][0]
                 if choice.get("finish_reason") != "length":
                     break
-                body["max_tokens"] = MAX_OUTPUT_TOKENS * 2
+                if ramble:  # the backup is sooner done than a second try
+                    body = {**body, "model": self.backups[0], "max_tokens": MAX_OUTPUT_TOKENS}
+                else:
+                    body["max_tokens"] = MAX_OUTPUT_TOKENS * 2
             else:
                 raise ModelUnavailable("The model's answer was cut off.")
             text = choice["message"].get("content")
