@@ -28,7 +28,7 @@ export const de = {
   "No conversations yet": "Noch keine Gespräche", "They appear here as soon as a customer writes on your website.": "Sie erscheinen hier, sobald jemand auf Ihrer Website schreibt.",
   "Pick a conversation": "Wählen Sie ein Gespräch", "Read what the agent wrote, or answer yourself.": "Lesen Sie, was der Assistent geschrieben hat, oder antworten Sie selbst.",
   "Search conversations": "Gespräche durchsuchen", "Nobody found.": "Niemand gefunden.", "Nothing is waiting for you.": "Nichts wartet auf Sie.", "Nothing here.": "Hier ist nichts.",
-  "Contact form": "Kontaktformular", "Website chat": "Website-Chat", "Take over": "Übernehmen", "Give back to agent": "An KI zurückgeben", "Give back": "Zurückgeben", "Close": "Erledigt",
+  "Contact form": "Kontaktformular", "Website chat": "Website-Chat", "Voice call": "Sprachanruf", "Take over": "Übernehmen", "Give back to agent": "An KI zurückgeben", "Give back": "Zurückgeben", "Close": "Erledigt",
   "The agent is working on it…": "Der Assistent arbeitet daran …", "Why it is with you:": "Warum es bei Ihnen liegt:",
   "This conversation is closed. It opens again when the customer writes.": "Dieses Gespräch ist erledigt. Es öffnet sich wieder, wenn der Kunde schreibt.",
   "Moved": "Verschoben", "Cancelled": "Abgesagt", "{name}, approved by {person}": "{name}, freigegeben von {person}",

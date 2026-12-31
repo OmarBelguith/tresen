@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -15,11 +16,11 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, demo
+from . import auth, demo, voice
 from . import db as d
 from .agent import EMAIL
 from .calendar import BadHours, check_closed, check_hours, free_slots
@@ -28,6 +29,7 @@ from .desk import MAX_FACTS, STAGES, Desk, Refused
 from .google import Google
 from .outlook import Outlook
 from .outside import Outside
+from .texts import text
 from .worker import Mailer, Worker
 
 CalendarKind = Literal["google", "outlook"]
@@ -140,6 +142,10 @@ class Lead(BaseModel):
     message: str
 
 
+class CallStart(BaseModel):
+    code: str = ""
+
+
 def create_company(db: Database, name: str, owner_id: int, **values) -> int:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))).strip("-")[:40] or "company"
     with db.shared() as c:
@@ -189,6 +195,12 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     worker = Worker(db, desk, Mailer(env.get("TRESEN_SMTP_URL"), env.get("TRESEN_MAIL_FROM", "front desk <noreply@localhost>")))
     sign_ins, new_demos, new_chats, chat_messages = auth.RateLimit(10, 300), auth.RateLimit(20, 3600), auth.RateLimit(20, 3600), auth.RateLimit(12, 60)
 
+    # Calls through ElevenLabs. Off until both the agent's id and the password that ElevenLabs sends are set.
+    voice_agent, voice_key, voice_code = (env.get(f"TRESEN_VOICE_{x}", "").strip() for x in ("AGENT", "KEY", "CODE"))
+    calls = bool(voice_agent and len(voice_key) >= 20)
+    if not calls and (voice_agent or voice_key):
+        logging.getLogger(__name__).warning("Calls are off: they need TRESEN_VOICE_AGENT and a TRESEN_VOICE_KEY of at least 20 characters.")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if work:
@@ -224,7 +236,8 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         framing = "*" if path.startswith("/chat/") else "'none'"
         if not path.startswith("/api/docs"):
             styles = " 'unsafe-inline'" if path == "/" else ""  # the dashboard's component library adds style elements
-            response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self'{styles}; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
+            sound = " script-src 'self' blob:; connect-src 'self' https://api.elevenlabs.io wss://api.elevenlabs.io; media-src 'self' blob:;" if path.startswith("/call/") else ""
+            response.headers["Content-Security-Policy"] = f"default-src 'self';{sound} style-src 'self'{styles}; img-src 'self' data:; frame-ancestors {framing}; base-uri 'none'"
         if path.startswith("/web/") or path == "/":
             response.headers["Cache-Control"] = "no-cache"  # ask each time, so that an update shows at once
         if path.startswith("/api/"):
@@ -657,6 +670,39 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         count_message(company_by(slug), body)
         return {"ok": True}
 
+    # ---------- calls ----------
+
+    @app.post("/api/public/{slug}/calls")
+    def new_call(slug: str, body: CallStart, request: Request):
+        """The page asks for this after the visitor has read the notice and pressed the button."""
+        company = company_by(slug)
+        if not calls:
+            raise HTTPException(404, "Not found.")
+        limited(new_chats, address(request))
+        if voice_code and not hmac.compare_digest(body.code.encode(), voice_code.encode()):
+            raise HTTPException(403, "This link cannot start a call.")
+        number, greeting = desk.start_call(company["id"])
+        return {"agent": voice_agent, "greeting": greeting, "chat": desk.token(company["id"], number)}
+
+    @app.post("/api/public/voice/v1")
+    @app.post("/api/public/voice/v1/chat/completions")
+    def heard(body: voice.Heard, request: Request):
+        """ElevenLabs asks what to say next."""
+        if not calls or not hmac.compare_digest(request.headers.get("authorization", "").encode(), f"Bearer {voice_key}".encode()):
+            raise HTTPException(401, "Wrong password.")
+        company = company_by(body.elevenlabs_extra_body.company)
+        number = desk.conversation_of(company["id"], body.elevenlabs_extra_body.chat)
+        said, silent = voice.spoken(body.messages)
+        if silent:
+            words = text("still_there", company["language"], call=True)
+        else:
+            try:
+                desk.caller_says(company["id"], number, said)
+                words = voice.wait_for(lambda: desk.answer_to_caller(company["id"], number), lambda: worker.answer_now(company["id"], number))
+            except Refused as exc:
+                words = str(exc)
+        return StreamingResponse(voice.as_stream(words or text("sorry", company["language"], call=True)), media_type="text/event-stream")
+
     # ---------- pages ----------
 
     @app.get("/healthz")
@@ -669,6 +715,13 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
     def chat_page(slug: str):
         company_by(slug)
         return FileResponse(WEB / "chat.html")
+
+    @app.get("/call/{slug}")
+    def call_page(slug: str):
+        company_by(slug)
+        if not calls:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(WEB / "call.html")
 
     @app.get("/widget.js")
     def widget():

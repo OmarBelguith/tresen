@@ -74,6 +74,43 @@ class Desk:
         self.visitor_writes(company_id, conversation_id, message)
         return conversation_id
 
+    def start_call(self, company_id: int) -> tuple[int, str]:
+        """The conversation and the greeting, which the caller hears first."""
+        at = iso(self.clock())
+        with self.db.company(company_id) as t:
+            company = t.profile()
+            greeting = text("greeting", company["language"], company=company["name"])
+            contact_id = t.add(d.contacts, source="call", created_at=at)
+            number = t.add(d.conversations, contact_id=contact_id, channel="call", language=company["language"], updated_at=at)
+            t.add(d.messages, conversation_id=number, author="agent", text=greeting, detail={"greeting": True}, at=at)
+        return number, greeting
+
+    def caller_says(self, company_id: int, conversation_id: int, said: list[str]) -> None:
+        """Everything the caller has said so far, one entry per turn. A voice service sends a turn again when the line
+        was interrupted, or with more words once the caller goes on, so only what is new is written down."""
+        with self.db.company(company_id) as t:
+            t.lock()
+            if t.one(d.conversations, conversation_id)["channel"] != "call":
+                raise Refused("This is not a call.")
+            known = {m["detail"].get("turn"): m["text"] for m in t.rows(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "visitor")}
+            for turn, words in enumerate(said):
+                words = words.strip()[:MAX_MESSAGE]
+                if turn not in known or turn == len(said) - 1 and known[turn] != words:
+                    self._write(t, conversation_id, words, {"turn": turn})
+
+    def answer_to_caller(self, company_id: int, conversation_id: int) -> str | None:
+        """What to say to the caller's last words, or None while the agent is thinking."""
+        with self.db.company(company_id) as t:
+            conversation = t.one(d.conversations, conversation_id)
+            rows = t.rows(d.messages, d.messages.c.conversation_id == conversation_id)
+            last = max((n for n, m in enumerate(rows) if m["author"] == "visitor"), default=-1)
+            words = " ".join(m["text"] for m in rows[last + 1:] if m["author"] in ("agent", "person"))
+            if words:
+                return " ".join(words.split())
+            if conversation["status"] != "agent" or any(m["author"] == "draft" for m in rows[last + 1:]):
+                return text("noted", conversation["language"], call=True)  # a person answers, now or after approving the draft
+            return None
+
     def visitor_writes(self, company_id: int, conversation_id: int, message: str) -> None:
         message = message.strip()
         if not message:
@@ -82,20 +119,23 @@ class Desk:
             raise Refused(f"Please keep a message under {MAX_MESSAGE} characters.")
         with self.db.company(company_id) as t:
             t.lock()
-            conversation = t.one(d.conversations, conversation_id)
-            day_ago = iso(self.clock() - timedelta(days=1))
-            if len(t.rows(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "visitor",
-                          d.messages.c.at > day_ago)) >= MAX_VISITOR_MESSAGES:
-                raise Refused("That is a lot of messages for one day. A colleague will get back to you.")
-            t.add(d.messages, conversation_id=conversation_id, author="visitor", text=message, at=iso(self.clock()))
-            t.remove(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "draft")  # out of date now
-            self._learn_contact(t, conversation, message)
-            status = "waiting" if conversation["status"] == "closed" else conversation["status"]
-            t.change(d.conversations, conversation_id, updated_at=iso(self.clock()), status=status,
-                     reason="Wrote again after the conversation was closed." if status != conversation["status"] else conversation["reason"])
-            t.unschedule("followup", conversation_id)
-            if status == "agent":
-                t.schedule("answer", conversation_id, d.now())
+            self._write(t, conversation_id, message, {})
+
+    def _write(self, t: Company, conversation_id: int, message: str, detail: dict) -> None:
+        conversation = t.one(d.conversations, conversation_id)
+        day_ago = iso(self.clock() - timedelta(days=1))
+        if len(t.rows(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "visitor",
+                      d.messages.c.at > day_ago)) >= MAX_VISITOR_MESSAGES:
+            raise Refused("That is a lot of messages for one day. A colleague will get back to you.")
+        t.add(d.messages, conversation_id=conversation_id, author="visitor", text=message, detail=detail, at=iso(self.clock()))
+        t.remove(d.messages, d.messages.c.conversation_id == conversation_id, d.messages.c.author == "draft")  # out of date now
+        self._learn_contact(t, conversation, message)
+        status = "waiting" if conversation["status"] == "closed" else conversation["status"]
+        t.change(d.conversations, conversation_id, updated_at=iso(self.clock()), status=status,
+                 reason="Wrote again after the conversation was closed." if status != conversation["status"] else conversation["reason"])
+        t.unschedule("followup", conversation_id)
+        if status == "agent":
+            t.schedule("answer", conversation_id, d.now())
 
     def _learn_contact(self, t: Company, conversation: dict, message: str) -> None:
         contact = t.one(d.contacts, conversation["contact_id"])
@@ -135,7 +175,7 @@ class Desk:
                 decision = decide(situation, Prepared(written, conversation["language"]) if written else self.gateway(company_id), self.checks)
             except (CapReached, ModelUnavailable) as exc:
                 if situation.company["demo_until"] and not switched_off:  # nobody is there to take over
-                    decision = Decision("reply", conversation["language"], text("demo_busy", conversation["language"]))
+                    decision = Decision("reply", conversation["language"], text("demo_busy", conversation["language"], situation.call))
                 else:
                     decision = Decision("hand_over", conversation["language"], reason="The monthly AI budget is used up." if isinstance(exc, CapReached) else str(exc))
             if decision.move in ("book", "change_booking") and (problem := self.outside.refresh(company_id, max_age=5)):
@@ -167,10 +207,10 @@ class Desk:
         company = t.profile()
         zone = ZoneInfo(company["timezone"])
         messages = t.rows(d.messages, d.messages.c.conversation_id == conversation["id"], d.messages.c.author != "draft")
-        messages = [m for m in messages if not is_busy_note(m["text"])]
+        messages = [m for m in messages if not is_busy_note(m["text"]) and not m["detail"].get("greeting")]
         bookings = [{**b, "from": parse(b["start"]), "until": parse(b["end"]), "local": parse(b["start"]).astimezone(zone)} for b in self._upcoming(t, conversation["id"])]
         return Situation(company, t.rows(d.services), t.rows(d.facts), t.one(d.contacts, conversation["contact_id"]), messages, bookings,
-                         self._busy(t), self.clock().astimezone(zone)), messages[-1]["id"] if messages else 0
+                         self._busy(t), self.clock().astimezone(zone), call=conversation["channel"] == "call"), messages[-1]["id"] if messages else 0
 
     def _upcoming(self, t: Company, conversation_id: int) -> list[dict]:
         return t.rows(d.bookings, d.bookings.c.conversation_id == conversation_id, d.bookings.c.status == "booked",
@@ -200,8 +240,9 @@ class Desk:
         if x.move == "reply":
             return x.text
         name, service, start = self._names(t, conversation, x)
-        return " ".join(filter(None, [text(name, x.language, service=service, when=when(start, x.language)), x.text,
-                                     x.not_booked and text("not_booked", x.language, service=x.not_booked)]))
+        call = conversation["channel"] == "call"
+        return " ".join(filter(None, [text(name, x.language, call, service=service, when=when(start, x.language)), x.text,
+                                     x.not_booked and text("not_booked", x.language, call, service=x.not_booked)]))
 
     def _names(self, t: Company, conversation: dict, x: Decision) -> tuple[str, str, datetime]:
         zone = ZoneInfo(t.profile()["timezone"])
@@ -220,7 +261,7 @@ class Desk:
         if x.move == "hand_over":
             words = f"{x.text}\n\n{text('handover_rest', x.language)}" if x.text else text("handover", x.language)
             if not contact["email"] and not contact["phone"]:
-                words += text("leave_contact", x.language)
+                words += text("leave_contact", x.language, conversation["channel"] == "call")
             t.change(d.conversations, number, status="waiting", reason=x.reason or "The agent asked for a person.", language=x.language)
         else:
             words = self._preview(t, conversation, x)
@@ -242,6 +283,9 @@ class Desk:
     def _put_in_calendar(self, t: Company, conversation: dict, x: Decision, actor: str) -> None:
         old = self._meant(t, conversation["id"], x) if x.move == "change_booking" else None
         service = t.one(d.services, x.service_id)
+        if x.move == "book" and conversation["channel"] == "call" and any(
+                b["service_id"] == x.service_id and b["start"] == iso(x.start) for b in self._upcoming(t, conversation["id"])):
+            return  # the caller's sentence came twice, and the first one made this booking
         self.check_free(t, service["minutes"], x.start, without=old["id"] if old else None)
         times = {"start": iso(x.start), "end": iso(x.start + timedelta(minutes=service["minutes"]))}
         if old:

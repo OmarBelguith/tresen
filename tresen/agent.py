@@ -143,7 +143,7 @@ def without_a_model(s: Situation) -> Decision | None:
         language = found[0] if " " in said else _language(everything) or (s.language if said == "agent" else found[0])
         if asks_for_one:
             return Decision("hand_over", language, reason=_ASKS_FOR_A_PERSON.get(s.company.get("language"), _ASKS_FOR_A_PERSON["en"]))
-        return Decision("reply", language, fixed_text("i_am_ai", language, company=s.company["name"]))
+        return Decision("reply", language, fixed_text("i_am_ai", language, s.call, company=s.company["name"]))
     return None
 
 
@@ -209,6 +209,7 @@ class Situation:
     now: datetime  # in the company's time zone
     calendar_problem: str = ""  # why the free times are not known
     language: str = "en"  # of the conversation so far
+    call: bool = False  # spoken, not written
 
 
 @dataclass
@@ -278,6 +279,10 @@ Known contact details: {contact}
 Upcoming bookings: {booking}"""
 
 
+ON_A_CALL = ("\n- This is a phone call: your reply is read aloud, and what the visitor says was written down by a machine, so names may be misspelt. Use one or two short sentences "
+             "and offer at most two times. For a booking ask for the name and a phone number, not an email address.")
+
+
 def describe_hours(hours: dict) -> str:
     return "; ".join(f"{d} " + (", ".join(f"{a}-{b}" for a, b in hours[d]) if hours.get(d) else "closed") for d in DAYS)
 
@@ -304,7 +309,7 @@ def system_prompt(s: Situation) -> str:
     return INSTRUCTIONS.format(form=FORM, company=s.company["name"], about=s.company["about"] or "-", now=f"{s.now:%A %Y-%m-%d %H:%M}",
                                days=", ".join(f"{s.now.date() + timedelta(days=n):%a %Y-%m-%d}" for n in range(1, 15)),
                                hours=describe_hours(s.company["hours"]), closed=_closed(s), services=_services(s), facts=_facts(s), contact=contact,
-                               booking=_booking(s), style=" In English, write times as 2:00 PM and dates as Wednesday, January 6." if american(s.company["timezone"]) else "", reason_in={"de": ", in German", "fr": ", in French"}.get(s.company.get("language"), ""))  # the team reads it
+                               booking=_booking(s), style=(" In English, write times as 2:00 PM and dates as Wednesday, January 6." if american(s.company["timezone"]) else "") + (ON_A_CALL if s.call else ""), reason_in={"de": ", in German", "fr": ", in French"}.get(s.company.get("language"), ""))  # the team reads it
 
 
 def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:

@@ -1,0 +1,8 @@
+#start { padding: 14px 16px 0; font-size: 14px; }
+#start p { margin: 0 0 6px; }
+#start a { color: var(--soft); }
+#call { font: inherit; font-weight: 600; color: #fff; background: var(--mine); border: 0; border-radius: 22px; margin: 12px 16px 16px; padding: 13px; cursor: pointer; }
+#call.on { background: var(--bad); }
+@media (prefers-color-scheme: dark) { #call.on { color: #171d2b; } }
+#call:disabled { opacity: .5; cursor: default; }
+[hidden] { display: none; }

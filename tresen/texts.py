@@ -47,6 +47,39 @@ _TEXTS = {
         "en": "I'm an AI assistant for {company}, not a person. If you'd rather have a colleague answer, write \"human\" and I'll pass your message on.",
         "de": "Ich bin ein KI-Assistent von {company}, kein Mensch. Wenn Ihnen lieber jemand aus dem Team antworten soll, schreiben Sie „Mitarbeiter“, dann gebe ich Ihre Nachricht weiter.",
         "fr": "Je suis un assistant IA de {company}, pas une personne. Si vous préférez qu'un collègue vous réponde, écrivez « conseiller » et je transmettrai votre message."},
+    # What is said on a call, where nobody can write or click.
+    "greeting": {
+        "en": "Hello, this is the AI assistant of {company}. This call is recorded. How can I help?",
+        "de": "Guten Tag, hier ist der KI-Assistent von {company}. Dieses Gespräch wird aufgezeichnet. Was kann ich für Sie tun?",
+        "fr": "Bonjour, ici l'assistant IA de {company}. Cet appel est enregistré. Comment puis-je vous aider ?"},
+    "booked_call": {
+        "en": "You're booked: {service} on {when}. If you need to change it, just tell me.",
+        "de": "Ihr Termin steht: {service} am {when}. Wenn Sie etwas ändern möchten, sagen Sie es mir einfach.",
+        "fr": "C'est réservé : {service} le {when}. Pour changer quelque chose, dites-le-moi."},
+    "not_booked_call": {
+        "en": "{service} is not booked yet. If you'd like that too, just tell me.",
+        "de": "{service} ist noch nicht gebucht. Wenn Sie das auch möchten, sagen Sie es mir einfach.",
+        "fr": "{service} n'est pas encore réservé. Si vous le souhaitez aussi, dites-le-moi."},
+    "leave_contact_call": {
+        "en": " Which phone number can they reach you on?",
+        "de": " Unter welcher Telefonnummer erreichen wir Sie?",
+        "fr": " À quel numéro de téléphone pouvons-nous vous joindre ?"},
+    "i_am_ai_call": {
+        "en": "I'm an AI assistant for {company}, not a person. If you'd rather have a colleague answer, say \"human\" and I'll pass your message on.",
+        "de": "Ich bin ein KI-Assistent von {company}, kein Mensch. Wenn Ihnen lieber jemand aus dem Team antworten soll, sagen Sie „Mitarbeiter“, dann gebe ich Ihre Nachricht weiter.",
+        "fr": "Je suis un assistant IA de {company}, pas une personne. Si vous préférez qu'un collègue vous réponde, dites « conseiller » et je transmettrai votre message."},
+    "noted_call": {
+        "en": "Thank you. I've noted that for my colleagues.",
+        "de": "Danke. Das habe ich für das Team notiert.",
+        "fr": "Merci. Je l'ai noté pour mes collègues."},
+    "still_there_call": {"en": "Are you still there?", "de": "Sind Sie noch da?", "fr": "Êtes-vous toujours là ?"},
+    "sorry_call": {
+        "en": "I'm sorry, I can't answer right now. Please try again in a moment.",
+        "de": "Entschuldigung, ich kann gerade nicht antworten. Bitte versuchen Sie es gleich noch einmal.",
+        "fr": "Désolé, je ne peux pas répondre pour le moment. Veuillez réessayer dans un instant."},
+    "demo_busy_call": {
+        "en": "The AI of this free demo is busy right now. Please ask me again in a minute.",
+        "de": "Die KI dieser kostenlosen Demo ist gerade ausgelastet. Bitte fragen Sie mich in einer Minute noch einmal."},
     "demo_busy": {
         "en": "The AI of this free demo is busy right now. Please try again in a minute, or pick one of the questions below. They always work.",
         "de": "Die KI dieser kostenlosen Demo ist gerade ausgelastet. Bitte versuchen Sie es in einer Minute noch einmal oder wählen Sie unten eine Frage. Die gehen immer."},
@@ -94,10 +127,11 @@ def when(at: datetime, language: str) -> str:
     return f"{_DAYS[lang][at.weekday()]}{',' if lang == 'de' else ''} {at.day}{'.' if lang == 'de' else ''} {_MONTHS[lang][at.month - 1]}, {at:%H:%M}"
 
 
-def text(kind: str, language: str, **values) -> str:
-    versions = _TEXTS[kind]
+def text(kind: str, language: str, call: bool = False, **values) -> str:
+    """`call` picks the wording for speech where there is one."""
+    versions = _TEXTS.get(kind + "_call" if call else kind) or _TEXTS[kind]
     return versions.get(language, versions["en"]).format(**values).replace(" ,", ",")
 
 
 def is_busy_note(words: str) -> bool:
-    return words in _TEXTS["demo_busy"].values()
+    return words in _TEXTS["demo_busy"].values() or words in _TEXTS["demo_busy_call"].values()
