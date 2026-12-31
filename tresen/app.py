@@ -693,15 +693,21 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
         company = company_by(body.elevenlabs_extra_body.company)
         number = desk.conversation_of(company["id"], body.elevenlabs_extra_body.chat)
         said, silent = voice.spoken(body.messages)
-        if silent:
-            words = text("still_there", company["language"], call=True)
-        else:
+
+        def think() -> str:
+            if silent:
+                return text("still_there", company["language"], call=True)
             try:
                 desk.caller_says(company["id"], number, said)
                 words = voice.wait_for(lambda: desk.answer_to_caller(company["id"], number), lambda: worker.answer_now(company["id"], number))
             except Refused as exc:
-                words = str(exc)
-        return StreamingResponse(voice.as_stream(words or text("sorry", company["language"], call=True)), media_type="text/event-stream")
+                return str(exc)
+            except Exception:
+                logging.getLogger(__name__).exception("call")
+                words = None
+            return words or text("sorry", company["language"], call=True)
+
+        return StreamingResponse(voice.as_stream(think, text("hold_on", company["language"], call=True)), media_type="text/event-stream")
 
     # ---------- pages ----------
 

@@ -19,7 +19,7 @@ To keep strangers from using up your minutes, set `TRESEN_VOICE_CODE` as well. C
 ## How it behaves
 
 - **The notice comes first.** The page says that an AI answers and that the call is recorded and shared with ElevenLabs and its model providers. ElevenLabs requires this. The greeting says it again.
-- **Every sentence is checked** before it is spoken, so an answer takes as long as in the chat. After two seconds the voice says "One moment, please."
+- **Every sentence is checked** before it is spoken, so an answer takes as long as in the chat. After two seconds the voice says "One moment, please", and after nine "I'm still checking". In a first test, answers took 2 to 6 seconds and a booking up to 11, on the free models of the public demo.
 - **A sentence that arrives twice** is answered once, and books once. ElevenLabs sends a sentence again when the caller interrupts or goes on talking.
 - **For a booking it asks for a phone number**, because spoken email addresses are often misheard. Check names and numbers in the inbox.
 - **In draft mode** nothing is said that you have not approved: the caller hears that the message was noted.
