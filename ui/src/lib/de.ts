@@ -66,7 +66,7 @@ export const de = {
   "Details, for example what is included": "Details, zum Beispiel was enthalten ist",
   "What the agent knows": "Was der Assistent weiß", "It answers only from here. Anything else goes to your team.": "Nur daraus antwortet er. Alles andere geht an Ihr Team.",
   "Teach the agent": "Assistenten anlernen", "Teach the agent this answer?": "Soll der Assistent diese Antwort lernen?", "Not now": "Jetzt nicht", "The agent knows this": "Der Assistent kennt das", "The agent can use this answer now.": "Der Assistent kann diese Antwort jetzt verwenden.",
-  "It will tell this to everyone who asks. Leave out what only concerns this customer.": "Er sagt das künftig allen, die danach fragen. Lassen Sie weg, was nur diesen Kunden betrifft.",
+  "It will tell this to everyone who asks. Leave out what only concerns this customer, and what only a person can do, such as sending an email.": "Er sagt das künftig allen, die danach fragen. Lassen Sie weg, was nur diesen Kunden betrifft und was nur ein Mensch tun kann, zum Beispiel eine E-Mail schicken.",
   "Add answer": "Antwort hinzufügen", "Topic": "Thema", "Answer": "Antwort", "Remove {name}": "{name} entfernen", "entry": "Eintrag",
   "Leave a day empty when you are closed.": "Lassen Sie Tage leer, an denen Sie geschlossen haben.", "Closed|hours": "Geschlossen",
   "Closed days": "Geschlossene Tage", "Holidays and time off, for example {a}, {b}.": "Feiertage und Urlaub, zum Beispiel {a}, {b}.",

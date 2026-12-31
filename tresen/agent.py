@@ -87,6 +87,15 @@ _A_MACHINE = {
     "fr": r"(?:(?:êtes|es)[- ](?:vous|tu)|vous êtes|tu es|c['’]est|est-ce|je parle (?:à|avec)) (?:(?:une?|vraie?) )*(?:humain|personne|robot|(?:chat)?bot|ia|machine)"
           r"(?: ou (?:(?:une?|vraie?) )*(?:humain|personne|robot|(?:chat)?bot|ia|machine))?"}
 _CLAIMS_TO_BE_HUMAN = re.compile(r"\bi(?:['’]?m| am) (?:(?:an?|real|actual|live) )*(?:human|person)\b|\bich bin (?:(?:ein|eine|echte[rs]?) )*(?:mensch|person)\b|\bje suis (?:(?:une?|vraie?) )*(?:humain|personne)\b", re.I)
+_US = r"(?:i|we|someone|somebody|(?:a|my|our|one of our|one of my) (?:colleagues?|team|staff|technician|office)|ich|wir|jemand|(?:eine?|meine?|unsere?)[rn]? (?:kolleg(?:e|en|in)|mitarbeiter(?:in)?|team))"
+_PROMISES = re.compile(  # "I can email you the certificate", "a colleague will call you". Not "we can send a technician"
+    rf"\b{_US}(?:['’]ll| will| can| could)(?: (?:also|then|gladly|happily|quickly|just))* (?:e-?mail|call|phone|text|contact|reach out|get back|follow up|(?:send|forward)(?! (?:you )?(?:an?|the|our|one of our)? ?(?:technician|plumber|tech|someone|somebody|colleague|person|team)))\b|"
+    r"\b(?:would you like|do you want|want|shall|should) (?:(?:me|us|someone|a colleague) to|i|we) (?:e-?mail|call|phone|text|contact|send you|forward)\b|"
+    rf"\b(?:{_US} (?:kann|können|könnte|werde|werden|wird)|(?:kann|können|werde|werden|wird|soll|sollen) {_US})\b[^.!?\n]{{0,80}}\b(?:anrufen|zurückrufen|schicken|senden|zuschicken|zusenden|mailen|melden|kontaktieren)\b|"
+    r"\b(?:schicke|sende|maile|rufe|schicken|senden|mailen|rufen) (?:ich|wir) (?:ihnen|sie)\b|"
+    rf"\b{_US} (?:(?:schicke|sende|maile|schicken|senden|mailen) ihnen|(?:rufe|rufen|ruft) sie\b[^.!?\n]{{0,30}}\b(?:an|zurück)\b|(?:melde mich|melden uns|meldet sich))|"
+    r"\b(?:je|nous|quelqu['’]un|un collègue|une collègue)\b[^.!?\n]{0,20}\b(?:enverrai|enverrons|enverra|(?:r?appell|contact)er(?:ai|ons|a)|(?:peux|pouvons|peut) vous (?:envoyer|appeler|rappeler|contacter))\b", re.I)
+_LATER = re.compile(r"\b(?:when|once|as soon as|after|before|wenn(?! sie (?:möchten|wollen|mögen|wünschen))|sobald|nach|vor|bevor|quand|dès|après|avant)\b", re.I)  # "we will call you when it is ready" is how the company works
 _ASKS_FOR_A_PERSON = {"en": "Asks for a person.", "de": "Möchte mit einem Menschen sprechen.", "fr": "Demande à parler à une personne."}
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
@@ -227,6 +236,8 @@ If the visitor wants several bookings, such as two services or two bikes, book t
 
 Rules for replies:
 - Only state what is in the company information below. Set states_company_facts to true when a reply says anything about the company, its services, prices or policies, and list the ids you used in sources, such as "F2", "S1", "HOURS" or "ABOUT".
+- "Tanks only" at one service is a limit of that service. It does not say what the company does otherwise, so hand over if nothing else settles it.
+- You can only write here. You cannot email, call or send anything. If the visitor needs that, or the company information says that a colleague calls them, hand over, and answer what you can in reply.
 - Read all facts before you decide that something is not covered. If a fact settles the question, answer with it, also when the answer is no.
 - If the company information does not answer the question, do not guess and do not say yes or no. Hand over. The same goes for complaints, refunds, special deals, legal or medical questions, and anyone who asks for a person.
 - If one message has a question you can answer and one you cannot, hand over, and answer the first one in reply.
@@ -578,6 +589,8 @@ class _Desk:
                 return f"{link} is not in the company information."
         if _CLAIMS_TO_BE_HUMAN.search(text):
             return "you are an AI assistant, so do not say that you are human."
+        if move.move == "reply" and any(_PROMISES.search(x) and not _LATER.search(x) and not _NOT.search(x) for x in _sentences(text)):
+            return "you cannot email, call or send anything, and nobody is told about this promise. Leave it out. If the visitor needs it, hand over instead, and answer the rest in reply."
         if _CLAIMS_BOOKING.search(text) and not s.bookings:
             return "nothing has been booked, changed or cancelled yet. Use the move for it, or say what is still missing."
         for sentence in re.split(r"(?<=[.!?])\s", text):
