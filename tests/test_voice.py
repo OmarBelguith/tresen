@@ -1,0 +1,155 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tresen import db as d
+from tresen import voice
+from tresen.app import create_app
+
+from .conftest import rows
+
+KEY = "a-long-enough-password-for-tests"
+
+
+@pytest.fixture
+def phone(db, desk, shop, monkeypatch):
+    monkeypatch.setenv("TRESEN_VOICE_AGENT", "agent_1")
+    monkeypatch.setenv("TRESEN_VOICE_KEY", KEY)
+    monkeypatch.setattr(voice, "PATIENCE", 0.5)
+    with TestClient(create_app(db, desk, work=False)) as c:
+        yield Phone(c, db, shop)
+
+
+class Phone:
+    def __init__(self, client, db, shop):
+        self.client = client
+        with db.company(shop) as t:
+            self.slug = t.profile()["slug"]
+        self.call = self.start().json()
+
+    def start(self, code=""):
+        return self.client.post(f"/api/public/{self.slug}/calls", json={"code": code})
+
+    def ask(self, *said, key=KEY, chat=None):
+        messages = [{"role": "system", "content": "ignored"}, {"role": "assistant", "content": "Hello"}]
+        for x in said:
+            messages += [{"role": "user", "content": x}, {"role": "assistant", "content": "..."}]
+        return self.client.post("/api/public/voice/v1/chat/completions", headers={"authorization": f"Bearer {key}"}, json={
+            "messages": messages[:-1] if said else messages, "model": "x", "stream": True, "tools": [], "temperature": 0,
+            "elevenlabs_extra_body": {"company": self.slug, "chat": chat or self.call["chat"]}})
+
+    def hear(self, *said):
+        r = self.ask(*said)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        parts = r.text.strip().split("\n\n")
+        assert parts[-1] == "data: [DONE]"
+        chunks = [json.loads(p.removeprefix("data: ")) for p in parts[:-1]]
+        assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
+        return "".join(c["choices"][0]["delta"].get("content", "") for c in chunks)
+
+
+def visitor(db, shop):
+    return [m["text"] for m in rows(db, shop, d.messages) if m["author"] == "visitor"]
+
+
+def test_the_greeting_says_that_it_is_an_ai_and_recorded(phone):
+    assert phone.call["agent"] == "agent_1"
+    assert "AI assistant" in phone.call["greeting"] and "recorded" in phone.call["greeting"]
+
+
+def test_a_question_is_answered_aloud(phone, script, db, shop):
+    script.plan({"reply": "Hello, how can I help?"})
+    assert phone.hear("Hi there") == "Hello, how can I help?"
+    system = script.asked[0][0]["content"]
+    assert "read aloud" in system and "phone number, not an email" in system
+    assert [m["role"] for m in script.asked[0]] == ["system", "user"]  # some models refuse a chat that begins with the assistant
+
+
+def test_the_same_turn_twice_is_one_message_and_one_answer(phone, script, db, shop):
+    script.plan({"reply": "Good morning."})
+    assert phone.hear("Hello") == phone.hear("Hello") == "Good morning."
+    assert visitor(db, shop) == ["Hello"] and len(script.asked) == 1
+
+
+def test_a_turn_that_grew_is_read_again(phone, script, db, shop):
+    script.plan({"reply": "Yes?"}, {"reply": "Sure."})
+    phone.hear("I have a question")
+    assert phone.hear("I have a question about my bike") == "Sure."
+    assert visitor(db, shop) == ["I have a question", "I have a question about my bike"]
+
+
+def booking(services, **more):
+    return {"move": "book", "service_id": next(iter(services.values())), "start": "2027-01-12T10:00", "name": "Jo Miller", "phone": "0170 1234567", **more}
+
+
+def look(services):
+    return {"move": "look_up_times", "service_id": next(iter(services.values())), "from_date": "2027-01-12", "to_date": "2027-01-12"}
+
+
+def test_a_booking_that_comes_twice_is_made_once(phone, script, db, shop, services):
+    words = "Tuesday January 12 at 10:00 please, Jo Miller, 0170 1234567"
+    script.plan(look(services), booking(services), look(services), booking(services), booking(services), booking(services))
+    first = phone.hear(words)
+    assert "You're booked" in first and "just tell me" in first
+    phone.hear(words + ", thanks")
+    assert len([b for b in rows(db, shop, d.bookings) if b["made_by"] == "agent" and b["status"] == "booked"]) == 1
+
+
+def test_two_requests_at_once_get_the_same_answer(phone, script, db, shop):
+    script.plan({"reply": "Good morning."})
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(phone.hear, ["Hello", "Hello"])) == ["Good morning."] * 2
+    assert visitor(db, shop) == ["Hello"] and len(script.asked) == 1
+
+
+def test_after_a_handover_the_number_is_noted(phone, script, db, shop):
+    assert "Which phone number" in phone.hear("agent")
+    assert phone.hear("agent", "It is 0170 1234567") == "Thank you. I've noted that for my colleagues."
+    assert not script.asked
+    assert any(c["phone"] == "0170 1234567" for c in rows(db, shop, d.contacts))
+
+
+def test_nothing_unapproved_is_said_in_draft_mode(phone, script, db, shop):
+    with db.shared() as c:
+        c.execute(d.companies.update().where(d.companies.c.id == shop).values(mode="draft"))
+    script.plan({"reply": "Secret draft."})
+    assert "Secret" not in phone.hear("Hello")
+
+
+def test_silence_costs_nothing(phone, script, db, shop):
+    assert phone.hear("...") == "Are you still there?"
+    assert not script.asked and not visitor(db, shop)
+
+
+def test_only_the_voice_service_gets_in(phone, client, shop):
+    assert phone.ask("Hello", key="wrong").status_code == 401
+    assert phone.ask("Hello", chat="1.abc").status_code == 409
+    assert client.post("/api/public/voice/v1/chat/completions", headers={"authorization": "Bearer "}, json={"messages": []}).status_code == 401  # calls are off there
+
+
+def test_a_written_chat_cannot_be_continued_by_voice(phone, desk, db, shop):
+    chat = desk.token(shop, desk.start(shop, "Hello"))
+    assert "not a call" in phone.ask("Hi", chat=chat).text
+    assert visitor(db, shop) == ["Hello"]
+
+
+def test_calls_are_off_without_settings(client, db, shop):
+    with db.company(shop) as t:
+        slug = t.profile()["slug"]
+    assert client.post(f"/api/public/{slug}/calls", json={}).status_code == 404
+    assert client.get(f"/call/{slug}").status_code == 404
+
+
+def test_a_code_keeps_strangers_from_using_up_the_minutes(db, desk, shop, monkeypatch, phone):
+    monkeypatch.setenv("TRESEN_VOICE_CODE", "only-for-us")
+    with TestClient(create_app(db, desk, work=False)) as c:
+        closed = Phone(c, db, shop)
+        assert "agent" not in closed.call and closed.start("wrong").status_code == 403
+        assert closed.start("only-for-us").json()["agent"] == "agent_1"
+
+
+def test_the_call_page_may_reach_the_voice_service_and_others_may_not(phone):
+    assert "wss://api.elevenlabs.io" in phone.client.get(f"/call/{phone.slug}").headers["content-security-policy"]
+    assert "elevenlabs" not in phone.client.get(f"/chat/{phone.slug}").headers["content-security-policy"]

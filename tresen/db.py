@@ -75,7 +75,7 @@ contacts = sa.Table(
     col("stage", default="new"), col("notes", default=""), col("source", default=""), sa.Column("created_at", Text, nullable=False))
 conversations = sa.Table(
     "conversations", meta, _id(), _company(), sa.Column("contact_id", sa.ForeignKey("contacts.id"), nullable=False, index=True),
-    sa.Column("channel", Text, nullable=False),  # chat or form
+    sa.Column("channel", Text, nullable=False),  # chat, form or call
     col("status", default="agent"),  # agent, waiting (for a person), person, closed
     col("reason", default=""), col("language", default="en"), col("followed_up", Bool, False), col("cost_usd", sa.Float, 0.0),
     sa.Column("updated_at", Text, nullable=False))

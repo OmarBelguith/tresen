@@ -27,6 +27,10 @@ TRESEN_GOOGLE_SECRET=
 # to connect Outlook calendars, see docs/outlook-calendar.md
 TRESEN_OUTLOOK_ID=
 TRESEN_OUTLOOK_SECRET=
+# for calls through ElevenLabs, see docs/calls.md
+TRESEN_VOICE_AGENT=
+TRESEN_VOICE_KEY=
+TRESEN_VOICE_CODE=
 # smtp://user:password@host:587, for confirmations and follow-ups
 TRESEN_SMTP_URL=
 TRESEN_MAIL_FROM=front desk <noreply@localhost>

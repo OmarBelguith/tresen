@@ -111,7 +111,7 @@ function Thread({ c }: { c: FullConversation }) {
         <Button asChild variant="ghost" size="icon" className="-ml-1 md:hidden"><a href="#/inbox" aria-label={t("Back")}><ArrowLeftIcon /></a></Button>
         <Face of={c.contact} className="size-8" />
         <div className="min-w-0"><h2 className="truncate leading-tight font-semibold">{person(c.contact)}</h2>
-          <p className="truncate text-xs text-muted-foreground">{c.channel === "form" ? t("Contact form") : t("Website chat")}{c.contact.name && (c.contact.email || c.contact.phone) ? ` · ${c.contact.email || c.contact.phone}` : ""}</p></div>
+          <p className="truncate text-xs text-muted-foreground">{c.channel === "form" ? t("Contact form") : c.channel === "call" ? t("Voice call") : t("Website chat")}{c.contact.name && (c.contact.email || c.contact.phone) ? ` · ${c.contact.email || c.contact.phone}` : ""}</p></div>
         <StatusPill of={{ ...c, last: c.messages.at(-1) || null }} className="max-lg:hidden" />
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {c.status === "agent" && <Button variant="outline" size="sm" disabled={status.isPending} onClick={() => status.mutate("person")}><HandIcon />{t("Take over")}</Button>}

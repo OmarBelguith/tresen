@@ -139,7 +139,7 @@ def test_the_team_reads_reasons_in_its_language(db, desk, shop, script):
 
 
 # Only a visitor sees these, or nobody who uses the dashboard.
-NOT_FOR_THE_TEAM = ("This chat link", "That is a lot of messages", "That was a bit fast", "Please enter an email", "Unknown status", "Unknown stage")
+NOT_FOR_THE_TEAM = ("This chat link", "That is a lot of messages", "That was a bit fast", "Please enter an email", "Unknown status", "Unknown stage", "This is not a call", "This link cannot start a call", "Wrong password")
 
 
 def test_the_dashboard_has_german_for_what_the_server_says():
