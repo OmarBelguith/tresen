@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from .calendar import DAYS, HORIZON_DAYS, free_slots
 from .gateway import CapReached, Gateway, ModelUnavailable
 from .texts import american
+from .texts import text as fixed_text
 
 MAX_CALLS = 7
 MAX_OBJECTIONS = 3
@@ -56,6 +57,24 @@ _COMMON = {  # words that Dutch, Spanish and the others here do not share
     "en": set("the and are you my for please what which would like can have yes to it i your on at this thanks".split()),
     "de": set("der das und ist ein eine einen ich sie wir bitte wann wie für mein meine ihr ihre haben hätte kann kostet nicht mit um am bei danke auf".split()),
     "fr": set("je vous est les une pour avec quel quelle quand bonjour merci mon ma votre voudrais combien nous avez des".split())}
+
+# A whole message that asks for a person, or whether this is one. Code answers these, so that no model can miss them.
+# "Agent" alone is what people type to get out of a phone menu. "Person" alone may answer a question, so it needs a word beside it.
+_PERSON = {
+    "en": r"(?:(?:can|could|may) i |i(?: want| need| would like|['’]?d like)(?: to)? )?(?:(?:please )?(?:speak|talk|chat) (?:to|with) |(?:please )?(?:get|give) me |connect me (?:to|with) )?"
+          r"(?:(?:an? |the )?(?:(?:real|live|human|actual) )*(?:human(?: being)?|representative|rep|operator|receptionist|agent)|(?:a |(?:a )?(?:real|live|actual) )(?:human )?person)",
+    "de": r"(?:(?:ich )?(?:möchte|will|würde gerne?|kann ich) )?(?:bitte )?(?:mit )?(?:(?:einem|einer|einen|eine|ein) )?(?:(?:echte|richtige)[mnrs]? )?"
+          r"(?:mensch(?:en)?|mitarbeiter(?:in|n)?|kundenberater(?:in)?|(?<=echte )person|(?<=echten )person|(?<=echter )person|(?<=richtige )person|(?<=richtigen )person)(?: (?:sprechen|reden|schreiben))?",
+    "fr": r"(?:(?:je (?:veux|voudrais)|puis-je) )?(?:parler (?:à|avec) )?(?:une? )?(?:vraie? )?(?:humain|conseill(?:er|ère)|opérat(?:eur|rice)|(?<=vraie )personne)"}
+_A_MACHINE = {
+    "en": r"(?:are you|r u|am i (?:talking|speaking|chatting|writing) (?:to|with)|is this) (?:(?:an?|real|actual|live|just) )*(?:person|human(?: being)?|(?:chat ?)?bot|robot|ai|machine|computer|real)"
+          r"(?: or (?:(?:an?|real|actual|live|just) )*(?:person|human(?: being)?|(?:chat ?)?bot|robot|ai|machine|computer|not))?",
+    "de": r"(?:bist du|sind sie|ist das(?: hier)?|(?:spreche|schreibe|rede|chatte) ich(?: hier)? mit) (?:(?:ein|eine|einem|einer|echte[mnrs]?|richtige[mnrs]?|nur) )*(?:mensch(?:en)?|person|(?:chat)?bot|roboter|ki|maschine|computer|echt)"
+          r"(?: oder (?:(?:ein|eine|einem|einer|echte[mnrs]?|nur) )*(?:mensch(?:en)?|person|(?:chat)?bot|roboter|ki|maschine|computer))?",
+    "fr": r"(?:(?:êtes|es)[- ](?:vous|tu)|vous êtes|tu es|c['’]est|est-ce|je parle (?:à|avec)) (?:(?:une?|vraie?) )*(?:humain|personne|robot|(?:chat)?bot|ia|machine)"
+          r"(?: ou (?:(?:une?|vraie?) )*(?:humain|personne|robot|(?:chat)?bot|ia|machine))?"}
+_CLAIMS_TO_BE_HUMAN = re.compile(r"\bi(?:['’]?m| am) (?:(?:an?|real|actual|live) )*(?:human|person)\b|\bich bin (?:(?:ein|eine|echte[rs]?) )*(?:mensch|person)\b|\bje suis (?:(?:une?|vraie?) )*(?:humain|personne)\b", re.I)
+_ASKS_FOR_A_PERSON = {"en": "Asks for a person.", "de": "Möchte mit einem Menschen sprechen.", "fr": "Demande à parler à une personne."}
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
 
@@ -69,6 +88,29 @@ def _language(text: str) -> str | None:
     words = re.findall(r"[^\W\d_]+", text.casefold())
     counts = sorted(((sum(w in common for w in words), name) for name, common in _COMMON.items()), reverse=True)
     return counts[0][1] if counts[0][0] >= 2 and counts[0][0] > 2 * counts[1][0] else None
+
+
+def _whole(text: str) -> str:
+    """The message without a greeting, "please" and punctuation around it."""
+    plain = re.sub(r"[^\w'’ -]+", " ", text.casefold())
+    plain = re.sub(r"^ *(?:(?:hi|hello|hey|hallo|bonjour|ok|okay|wait|sorry|please|bitte) +)+|(?: +(?:please|pls|plz|now|thanks|bitte|jetzt|svp|s'il vous plaît))+ *$", "", plain)
+    return " ".join(plain.split())
+
+
+def without_a_model(s: Situation) -> Decision | None:
+    """Someone who asks for a person gets one, and someone who asks what they are talking to is told."""
+    said = _whole(s.messages[-1]["text"]) if s.messages and s.messages[-1]["author"] == "visitor" and len(s.messages[-1]["text"]) <= 120 else ""
+    everything = "\n".join(m["text"] for m in s.messages if m["author"] == "visitor")
+    for patterns, asks_for_one in ((_PERSON, True), (_A_MACHINE, False)):
+        found = [name for name, pattern in patterns.items() if re.fullmatch(pattern, said)]
+        if not found:
+            continue
+        # one word such as "agent" does not say which language this is
+        language = found[0] if " " in said else _language(everything) or (s.language if said == "agent" else found[0])
+        if asks_for_one:
+            return Decision("hand_over", language, reason=_ASKS_FOR_A_PERSON.get(s.company.get("language"), _ASKS_FOR_A_PERSON["en"]))
+        return Decision("reply", language, fixed_text("i_am_ai", language, company=s.company["name"]))
+    return None
 
 
 def _is_favour(sentence: str) -> bool:
@@ -113,6 +155,7 @@ class Situation:
     busy: list[tuple[datetime, datetime]]
     now: datetime  # in the company's time zone
     calendar_problem: str = ""  # why the free times are not known
+    language: str = "en"  # of the conversation so far
 
 
 @dataclass
@@ -151,6 +194,7 @@ Rules for replies:
 - If the company information does not answer the question, do not guess and do not say yes or no. Hand over. The same goes for complaints, refunds, special deals, legal or medical questions, and anyone who asks for a person.
 - If one message has a question you can answer and one you cannot, hand over, and answer the first one in reply.
 - When you add up or multiply prices, list every step in calculation as quantity x price, such as ["1 x 40", "2 x 5"], and give the exact total. Otherwise leave it empty.
+- You are an AI assistant. If someone asks whether you are a person or a machine, say so in reply and offer to pass them on to a person. Never claim to be human.
 - If someone may be in danger, hand over at once, and in reply say what the company information says to do.
 - If someone wants something but it is unclear what, ask one short question.
 - Never show ids such as booking_id, "F2" or "S1" to the visitor.
@@ -205,6 +249,8 @@ def system_prompt(s: Situation) -> str:
 
 def decide(s: Situation, gateway: Gateway, checks: bool = True) -> Decision:
     """`checks=False` exists for the evals, to show what the checks are worth."""
+    if known := without_a_model(s):
+        return known
     chat: list[dict] = [{"role": "system", "content": system_prompt(s)}]
     for m in s.messages[-HISTORY:]:
         chat.append({"role": "user" if m["author"] == "visitor" else "assistant", "content": m["text"]})
@@ -422,6 +468,8 @@ class _Desk:
         for link in [*_LINK.findall(text), *EMAIL.findall(text)]:
             if link.rstrip(".,").casefold() not in (company + self.said).casefold():
                 return f"{link} is not in the company information."
+        if _CLAIMS_TO_BE_HUMAN.search(text):
+            return "you are an AI assistant, so do not say that you are human."
         if _CLAIMS_BOOKING.search(text) and not s.bookings:
             return "nothing has been booked, changed or cancelled yet. Use the move for it, or say what is still missing."
         for sentence in re.split(r"(?<=[.!?])\s", text):
