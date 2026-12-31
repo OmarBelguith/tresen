@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .calendar import DAYS, HORIZON_DAYS, free_slots
+from .days import WEEKDAY, named_days, wrong_weekday
 from .gateway import CapReached, Gateway, ModelUnavailable
 from .texts import american
 from .texts import text as fixed_text
@@ -38,6 +39,17 @@ _CLAIMS_BOOKING = re.compile(
 _NOT = re.compile(r"\b(?:not|cannot|nicht|kein\w*|pas)\b|n['’]t\b", re.I)
 _CLAIMS_FREE = re.compile(r"\b(?:free|available|open slot|frei|verfügbar|libres?|disponibles?)\b", re.I)
 _CLOCK = re.compile(r"\b\d{1,2}(?::\d\d| ?[ap]m\b| ?Uhr\b| ?h\d*\b)", re.I)
+
+_FULL = re.compile(
+    r"\bfully booked|\bbooked (?:up|out|solid)\b|\bno (?:(?:free|open|available|more|other) )+(?:times?|slots?|openings?|appointments?)\b|\bno (?:times|slots|openings|availability)\b|\bnothing (?:is )?(?:free|available|open|left)\b|"
+    r"\bausgebucht\b|\b(?:voll|komplett|vollständig) belegt\b|\bkeine?n? freien? (?:termine?|zeite?n?|plätze?)\b|\bnichts (?:mehr )?frei\b|"
+    r"\bcomplet\b|\baucune? (?:créneau|disponibilité|horaire|place)|\bplus de (?:place|créneau)", re.I)
+_PART_OF_DAY = re.compile(r"\b(?:mornings?|afternoons?|evenings?|noon|before|after|until|later|earlier|early|vormittags?|nachmittags?|morgens|abends?|früh\w*|vor|nach|ab|bis|matin|après|soir|avant|midi)\b", re.I)
+_CLAUSE = re.compile(rf"(?<=[.!?;])\s+|\n|\b(?:but|however|though|aber|jedoch|mais)\b|(?:,| [-–]) (?=(?:and |und |et )?(?:on |am )?{WEEKDAY})", re.I)
+_LEAVES_IT_OPEN = re.compile(  # "the earliest you have", "any time", "half an hour later". Not "ignore my last message"
+    r"\b(?:earliest|soonest|any ?time|any (?:slot|day|of)|whenever|whatever|either|(?:first|next|last) (?:available|free|open|appointment|slot|thing)|as soon as|asap|later|earlier|(?:right|straight|directly) after|half past|quarter|noon|midday|"
+    r"frühe?st\w*|(?:erste|nächste|letzte)\w* (?:freie\w*|mögliche\w*|termin)|egal|irgendwann|jederzeit|nächstmöglich\w*|später|früher|halb|viertel|mittags?|sobald|so bald|(?:direkt|gleich) (?:danach|nach|im anschluss)|schnellst\w*|"
+    r"premier (?:créneau|rendez-vous|disponible)|n['’]importe|plus tôt|plus tard|dès que|juste après|midi|demie?|quart)\b", re.I)
 
 _FAVOUR = re.compile(  # a price without a number: free, or less than usual
     r"\bfree of charge|\bfor free\b|\bon the house\b|\bon us\b|\bcomplimentary\b|"
@@ -180,7 +192,7 @@ INSTRUCTIONS = """You are the front desk of {company}. You answer people who wri
 
 Each time, choose exactly one move:
 - look_up_times: get free times for a service. Needs service_id, from_date and to_date (YYYY-MM-DD). Do this before you offer or book a time. Send booking_id only to move that booking: its own time then counts as free. Offer times for several bookings that do not overlap.
-- book: needs service_id, start (YYYY-MM-DDTHH:MM, from the free times), name, and an email or phone. Only when the visitor has chosen that service and that time, and has given those details. The visitor gets a confirmation automatically. One move makes one booking.
+- book: needs service_id, start (YYYY-MM-DDTHH:MM, from the free times), name, and an email or phone. Only when the visitor has chosen that service and that time, and has given those details. If they only named another day, offer times on that day first. The visitor gets a confirmation automatically. One move makes one booking.
 - change_booking: moves one of the visitor's bookings. Needs booking_id, and start, from the free times, chosen by the visitor.
 - cancel_booking: only when the visitor clearly asks to cancel. Needs booking_id.
 - reply: text for the visitor, in reply.
@@ -306,6 +318,7 @@ class _Desk:
         self.s, self.checks = s, checks
         self.asked_again = False  # whether the model had to confirm a second booking of one service
         self.shown = ""  # free times the model has been given in this turn
+        self.looked: dict[date, list[bool]] = {}  # for each day it looked at, whether there was a free time, once per look
         self.said = "\n".join(m["text"] for m in s.messages if m["author"] == "visitor")
         self.language = _language(next((m["text"] for m in reversed(s.messages) if m["author"] == "visitor"), "")) or _language(self.said)
 
@@ -337,7 +350,10 @@ class _Desk:
         except ValueError:
             return "from_date and to_date must be dates such as 2027-01-31."
         days: dict[str, list[str]] = {}
-        for at in self.slots(service, first, last, moving=old if move.booking_id and old and old["service_id"] == service["id"] else None):
+        free = self.slots(service, first, last, moving=old if move.booking_id and old and old["service_id"] == service["id"] else None)
+        for n in range(min((last - first).days, HORIZON_DAYS) + 1):
+            self.looked.setdefault(first + timedelta(days=n), []).append(any(at.date() == first + timedelta(days=n) for at in free))
+        for at in free:
             days.setdefault(f"{at:%A %Y-%m-%d}", []).append(f"{at:%H:%M}")
         if not days:
             found = (f"No free times for {service['name']} from {first} to {last}. Bookings are possible up to {HORIZON_DAYS} days ahead, "
@@ -420,6 +436,37 @@ class _Desk:
             return "start must be a time such as 2027-01-31T10:00."
         if start not in self.slots(service, start.date(), start.date(), moving):
             return f"{start:%Y-%m-%d %H:%M} is not free for {service['name']}. Look up the free times."
+        if self.checks and move.language != "other" and not self._chosen(start):
+            return f"the visitor has not chosen {start:%A} at {start:%H:%M}. Look up the free times on the day they want, and ask which one they take."
+        return None
+
+    def _chosen(self, start: datetime) -> bool:
+        """Whether the visitor wrote this time, was offered it for this day, or left the choice to us."""
+        clocks = {f"{start:%H:%M}", f"{(start.hour - 1) % 12 + 1:02}:{start:%M}"}
+        hours = "|".join({str(start.hour), f"{start:%H}", str((start.hour - 1) % 12 + 1)})
+        if _LEAVES_IT_OPEN.search(self.said) or clocks & _times(re.sub(r"(\d)[.h](\d\d)\b", r"\1:\2", self.said)):
+            return True
+        if start.minute == 0 and re.search(rf"(?<![\d.:/()+-])(?<!\d )(?:{hours})(?:h|(?= ?(?:am|pm|uhr|o['’]clock)\b)|\b(?![:./-]?\d| \d|\)))", self.said, re.I):
+            return True
+        for m in self.s.messages:
+            if m["author"] in ("agent", "person") and any(start.date() in day for day in named_days(m["text"], self.s.now.date(), HORIZON_DAYS)):
+                if clocks & _times(m["text"]) or start.minute == 0 and re.search(rf"\b(?:{hours})\b", m["text"]):
+                    return True
+        return False
+
+    def _wrong_about_full_days(self, text: str) -> str | None:
+        """'Tuesday is fully booked' is as easy to make up as a free time."""
+        today = self.s.now.date()
+        for clause in _CLAUSE.split(text):
+            if not _FULL.search(clause) or _PART_OF_DAY.search(clause) or _CLOCK.search(clause):
+                continue
+            for dates in named_days(clause, today):
+                open_days = [x for x in dates if self.s.company["hours"].get(DAYS[x.weekday()]) and x.isoformat() not in self.s.company["closed"]]
+                looked = [x for x in open_days if x in self.looked]
+                if open_days and not looked:
+                    return f"you have not looked at the calendar for {open_days[0]:%A %Y-%m-%d} in this answer. Look up the times first."
+                if looked and all(all(self.looked[x]) for x in looked):
+                    return f"there are free times on {looked[0]:%A %Y-%m-%d}. Offer them, or say which part of the day is full."
         return None
 
     def start(self, move: Move) -> datetime | None:
@@ -443,6 +490,10 @@ class _Desk:
             return "the reply states something about the company without a source. Name the source, or hand over."
         if calls_a_time_free(text) and not self.shown:
             return "you have not looked at the calendar for this answer. Look up the times first."
+        if wrong := wrong_weekday(text, s.now.date()):
+            return f"\"{wrong[0]}\" does not exist: {wrong[1]:%Y-%m-%d} is a {wrong[1]:%A}. Check which day the visitor means."
+        if full := self._wrong_about_full_days(text):
+            return full
         listed = _amounts(company)
         totals = _totals(move.calculation, listed)
         if totals is None:
