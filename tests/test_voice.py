@@ -208,3 +208,19 @@ def test_models_that_always_think_think_little_on_a_call(url, model, quick, sent
     gateway.quick = quick
     gateway.complete([{"role": "user", "content": "x"}], "s", {})
     assert bodies[0].get("reasoning") == sent
+
+
+def test_on_a_call_the_backup_answers_when_the_first_model_thinks_too_long(monkeypatch):
+    monkeypatch.setenv("TRESEN_MODEL_BACKUPS", "openai/gpt-oss-120b")
+    bodies = []
+
+    def answer(request):
+        bodies.append(json.loads(request.content))
+        cut = len(bodies) == 1
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length" if cut else "stop", "message": {"content": "" if cut else "ok"}}], "usage": {"cost": 0.01}})
+
+    gateway = Gateway("mistral/mistral-5-nano", base_url="https://ai-gateway.vercel.sh/v1", client=httpx.Client(transport=httpx.MockTransport(answer)))
+    gateway.quick = True
+    reply = gateway.complete([{"role": "user", "content": "x"}], "s", {})
+    assert reply.text == "ok" and reply.cost_usd == 0.02
+    assert [(b["model"], b["max_tokens"]) for b in bodies] == [("mistral/mistral-5-nano", 500), ("openai/gpt-oss-120b", 1500)]
