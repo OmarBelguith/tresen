@@ -17,6 +17,7 @@
 - **Learns from your team, when you say so.** After you answered something the agent did not know, one click offers your words as a new answer. You read and change it before the agent may use it.
 - **Starts in draft mode.** Your team approves each answer and booking until you switch it to live.
 - **Keeps contacts** with a simple pipeline, notes and one optional follow-up email.
+- **Sums up the morning**: who waits for an answer, who comes today, and which of your team's answers the agent could learn. In the dashboard, and by email at a time you choose.
 - **Serves many companies** from one installation, for example as a hosted service.
 
 ## Why you can let it answer

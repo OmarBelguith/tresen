@@ -40,7 +40,7 @@ def col(name: str, kind=Text, default: Any = None, **options) -> sa.Column:
 companies = sa.Table(
     "companies", meta, _id(), sa.Column("slug", Text, unique=True, nullable=False), sa.Column("name", Text, nullable=False),
     col("about", default=""), col("timezone", default="Europe/Berlin"), col("hours", Json, {}), col("closed", Json, []), col("parallel", Int, 1),
-    col("notice_hours", Int, 2), col("mode", default="draft"), col("followup_hours", Int, 0), col("cap_usd", sa.Float, 5.0),
+    col("notice_hours", Int, 2), col("mode", default="draft"), col("followup_hours", Int, 0), col("summary_at", default=""), col("cap_usd", sa.Float, 5.0),
     col("demo_until", default=""), col("demo_source", default=""),  # a throwaway company of the public demo, and which link led to it
     col("language", default="en"), col("privacy_url", default=""), col("keep_days", Int, 0),  # 0: until someone erases them
     sa.Column("created_at", Text, nullable=False))

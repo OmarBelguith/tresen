@@ -112,6 +112,7 @@ class Settings(BaseModel):
     privacy_url: str = Field("", max_length=500, pattern=r"^(https?://\S+)?$")
     keep_days: int = Field(0, ge=0, le=3650)
     followup_hours: int = Field(ge=0, le=720)
+    summary_at: str = Field("", pattern=r"^(([01]\d|2[0-3]):[0-5]\d)?$")
     cap_usd: float = Field(ge=0, le=10_000)
     services: list[Service] = Field(max_length=60)
     facts: list[Fact] = Field(max_length=MAX_FACTS)
@@ -404,6 +405,10 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
             worker.answer_now(company_id, number)
         return {"ok": True}
 
+    @app.get("/api/c/{company_id}/today")
+    def today(company_id: int, _: dict = Depends(member)):
+        return desk.today(company_id)
+
     # ---------- contacts and calendar ----------
 
     @app.get("/api/c/{company_id}/contacts")
@@ -491,6 +496,7 @@ def create_app(db: Database | None = None, desk: Desk | None = None, work: bool 
                     else:
                         t.change(table, item.id, **row)
             t.c.execute(d.companies.update().where(d.companies.c.id == company_id).values(**values))
+            desk.plan_summary(t)
             t.note(who["name"], "settings", changed=[k for k in values if values[k] != before[k]])
         return {"ok": True}
 

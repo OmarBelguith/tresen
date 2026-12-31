@@ -97,7 +97,7 @@ class Worker:
         if job is None:
             return False
         try:
-            {"answer": self.desk.answer, "followup": self.desk.follow_up, "mail": self._mail, "calendar": self.desk.outside.write}[job["kind"]](job["company_id"], job["ref"])
+            {"answer": self.desk.answer, "followup": self.desk.follow_up, "mail": self._mail, "summary": self._summary, "calendar": self.desk.outside.write}[job["kind"]](job["company_id"], job["ref"])
         except NotFound:
             self.db.finish(job)  # deleted meanwhile
         except Exception:
@@ -126,6 +126,9 @@ class Worker:
         with self.db.company(company_id) as t:
             t.change(d.outbox, mail_id, status=status)
 
+    def _summary(self, company_id: int, user_id: int) -> None:
+        self.desk.send_summary(company_id, user_id, self.mailer.send if self.mailer.url else None)
+
     def _give_up(self, job: dict) -> None:
         """Nobody should wait for an answer that will not come."""
         with self.db.company(job["company_id"]) as t:
@@ -133,3 +136,5 @@ class Worker:
                 t.change(d.conversations, job["ref"], status="waiting", reason="The agent failed. Please answer yourself.")
             elif job["kind"] == "mail":
                 t.change(d.outbox, job["ref"], status="failed")
+            elif job["kind"] == "summary":
+                self.desk.plan_summary(t, job["ref"])  # tomorrow is another day

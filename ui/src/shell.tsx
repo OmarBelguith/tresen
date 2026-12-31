@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, CalendarDaysIcon, CheckIcon, ChevronsUpDownIcon, ConciergeBellIcon, ExternalLinkIcon, InboxIcon, LanguagesIcon, LogOutIcon, type LucideIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, UsersIcon } from "lucide-react";
+import { ArrowRightIcon, CalendarDaysIcon, CheckIcon, ChevronsUpDownIcon, ConciergeBellIcon, ExternalLinkIcon, InboxIcon, LanguagesIcon, LogOutIcon, type LucideIcon, MonitorIcon, MoonIcon, SearchIcon, SunIcon, SunriseIcon, UsersIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { needsYou } from "./components/bits";
 import { Palette } from "./components/palette";
@@ -14,7 +14,7 @@ import { cn } from "./lib/utils";
 import { hue } from "./components/bits";
 
 export const PAGES: [string, Text, LucideIcon][] = [
-  ["inbox", "Inbox", InboxIcon], ["calendar", "Calendar", CalendarDaysIcon], ["contacts", "Contacts", UsersIcon], ["setup", "Front desk", ConciergeBellIcon],
+  ["today", "Today", SunriseIcon], ["inbox", "Inbox", InboxIcon], ["calendar", "Calendar", CalendarDaysIcon], ["contacts", "Contacts", UsersIcon], ["setup", "Front desk", ConciergeBellIcon],
 ];
 const THEMES: [Theme, Text, LucideIcon][] = [["light", "Light", SunIcon], ["dark", "Dark", MoonIcon], ["system", "Like this device", MonitorIcon]];
 

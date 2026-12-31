@@ -107,13 +107,13 @@ def test_passwords_can_be_changed_and_reset(client, db, desk, shop):
 
 
 def test_an_older_database_gets_the_new_columns(db, shop):
-    new = ("language", "privacy_url", "keep_days", "demo_source")
+    new = ("language", "privacy_url", "keep_days", "demo_source", "summary_at")
     with db.shared() as c:
         for name in new:
             c.execute(sa.text(f"ALTER TABLE companies DROP COLUMN {name}"))
     again = Database(db.engine.url.render_as_string(hide_password=False))
     with again.company(shop) as t:
-        assert [t.profile()[name] for name in new] == ["en", "", 0, ""]
+        assert [t.profile()[name] for name in new] == ["en", "", 0, "", ""]
         t.c.execute(sa.text("INSERT INTO companies (slug, name, about, timezone, hours, closed, parallel, notice_hours, mode, followup_hours, cap_usd, demo_until, created_at) "
                             "VALUES ('x', 'x', '', 'UTC', '{}', '[]', 1, 2, 'draft', 0, 5, '', 'x')"))  # as the older version does
     again.engine.dispose()
