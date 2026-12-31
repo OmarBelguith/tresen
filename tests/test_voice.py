@@ -210,17 +210,16 @@ def test_models_that_always_think_think_little_on_a_call(url, model, quick, sent
     assert bodies[0].get("reasoning") == sent
 
 
-def test_on_a_call_the_backup_answers_when_the_first_model_thinks_too_long(monkeypatch):
-    monkeypatch.setenv("TRESEN_MODEL_BACKUPS", "openai/gpt-oss-120b")
-    bodies = []
+@pytest.mark.parametrize("quick, codes, asked", [(True, [200], ["fast"]), (True, [429, 200], ["fast", "usual"]), (False, [429, 200], ["usual", "spare"])])
+def test_calls_can_have_a_faster_model_and_fall_back_to_the_usual_one(monkeypatch, quick, codes, asked):
+    monkeypatch.setenv("TRESEN_CALL_MODEL", "fast")
+    monkeypatch.setenv("TRESEN_MODEL_BACKUPS", "spare")
+    models, codes = [], list(codes)
 
     def answer(request):
-        bodies.append(json.loads(request.content))
-        cut = len(bodies) == 1
-        return httpx.Response(200, json={"choices": [{"finish_reason": "length" if cut else "stop", "message": {"content": "" if cut else "ok"}}], "usage": {"cost": 0.01}})
+        models.append(json.loads(request.content)["model"])
+        return httpx.Response(codes.pop(0), json={"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}], "usage": {}})
 
-    gateway = Gateway("mistral/mistral-5-nano", base_url="https://ai-gateway.vercel.sh/v1", client=httpx.Client(transport=httpx.MockTransport(answer)))
-    gateway.quick = True
-    reply = gateway.complete([{"role": "user", "content": "x"}], "s", {})
-    assert reply.text == "ok" and reply.cost_usd == 0.02
-    assert [(b["model"], b["max_tokens"]) for b in bodies] == [("mistral/mistral-5-nano", 500), ("openai/gpt-oss-120b", 1500)]
+    gateway = Gateway("usual", client=httpx.Client(transport=httpx.MockTransport(answer)))
+    gateway.quick = quick
+    assert gateway.complete([{"role": "user", "content": "x"}], "s", {}).text == "ok" and models == asked
