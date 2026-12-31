@@ -52,7 +52,7 @@ def _appointments(t: Company, midnight: datetime) -> list[dict]:
 
 
 def _to_learn(t: Company, now: datetime) -> list[dict]:
-    """Questions the agent handed over and a colleague has answered since, unless the agent was taught the answer."""
+    """Questions a colleague has answered, after a handover or to correct the agent, unless the agent was taught the answer."""
     numbers = {x["conversation_id"] for x in t.rows(d.messages, d.messages.c.author == "person", d.messages.c.at >= iso(now - timedelta(days=LEARN_DAYS)))}
     chats: dict[int, list[dict]] = {}
     for x in t.rows(d.messages, d.messages.c.conversation_id.in_(numbers), d.messages.c.author != "draft"):
@@ -61,10 +61,10 @@ def _to_learn(t: Company, now: datetime) -> list[dict]:
     for number, chat in chats.items():
         by_team = next(i for i, x in enumerate(chat) if x["author"] == "person")
         handed_over = any(x["detail"].get("move") == "hand_over" for x in chat[:by_team])
-        if not handed_over or any(x["detail"].get("fact") for x in chat):
+        if any(x["detail"].get("fact") for x in chat):
             continue
         question = next((x["text"] for x in reversed(chat[:by_team]) if x["author"] == "visitor" and not asks_for_a_person(x["text"])), "")
-        if question:
+        if question and (handed_over or "?" in question):
             found.append({"conversation": number, "asked": _short(question), "answer": _short(chat[by_team]["text"])})
     return found
 

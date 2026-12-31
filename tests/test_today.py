@@ -87,6 +87,11 @@ def test_what_the_agent_could_learn(db, desk, shop, script, clock):
     desk.answer(shop, asks)
     desk.person_writes(shop, asks, "Mara", "Hello, Mara here.")
     assert [x["conversation"] for x in desk.today(shop)["to_learn"]] == [other]
+    script.plan({"reply": "No, we do not."})
+    wrong = desk.start(shop, "Do you repair folding bikes?")
+    desk.answer(shop, wrong)
+    desk.person_writes(shop, wrong, "Mara", "We do, that was wrong.")
+    assert [x["conversation"] for x in desk.today(shop)["to_learn"]] == [other, wrong]
     clock.pass_(days=8)
     assert desk.today(shop)["to_learn"] == []
 

@@ -175,7 +175,8 @@ function Words({ m, c, asked, newDay }: { m: Message; c: FullConversation; asked
 function Teach({ m, c, asked = "" }: { m: Message; c: FullConversation; asked?: string }) {
   const mine = useMine(), [open, setOpen] = useState(false);
   const question = asked.match(/[^.!?\n]+\?/)?.[0] ?? asked.split(/(?<=[.!])\s|\n/)[0]; // the first question, or else the first sentence
-  const [title, setTitle] = useState(question.trim().slice(0, 120)), [text, setText] = useState(m.text.slice(0, 2000));
+  const topic = question.replace(/^\s*(?:hi|hello|hey|good (?:morning|afternoon|evening)|hallo|moin|guten (?:tag|morgen|abend)|bonjour)(?: there| zusammen)?[\s,.!–-]+/i, "").trim();
+  const [title, setTitle] = useState((topic.charAt(0).toUpperCase() + topic.slice(1)).slice(0, 120)), [text, setText] = useState(m.text.slice(0, 2000));
   const save = useChange(() => mine(`/conversations/${c.id}/learn`, "POST", { message: m.id, title, text }), () => { setOpen(false); toast.success(t("The agent can use this answer now.")); });
   if (m.detail.fact && c.facts[`F${m.detail.fact}`]) return <span className="inline-flex items-center gap-1"><BookOpenCheckIcon className="size-3" />{t("The agent knows this")}</span>;
   return (
@@ -183,7 +184,7 @@ function Teach({ m, c, asked = "" }: { m: Message; c: FullConversation; asked?: 
       <DialogTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 font-medium text-foreground hover:bg-muted"><BookOpenIcon className="size-3" />{t("Teach the agent")}</button></DialogTrigger>
       <DialogContent>
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <DialogHeader><DialogTitle>{t("Teach the agent this answer?")}</DialogTitle><DialogDescription>{t("It will tell this to everyone who asks. Leave out what only concerns this customer.")}</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{t("Teach the agent this answer?")}</DialogTitle><DialogDescription>{t("It will tell this to everyone who asks. Leave out what only concerns this customer, and what only a person can do, such as sending an email.")}</DialogDescription></DialogHeader>
           <Label text={t("Topic")}><Input required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} /></Label>
           <Label text={t("Answer")}><Textarea required maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} className="min-h-28" /></Label>
           <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>{t("Not now")}</Button><Button disabled={save.isPending}><CheckIcon />{t("Teach the agent")}</Button></DialogFooter>
