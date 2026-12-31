@@ -90,7 +90,7 @@ _A_MACHINE = {
 _CLAIMS_TO_BE_HUMAN = re.compile(r"\bi(?:['’]?m| am) (?:(?:an?|real|actual|live) )*(?:human|person)\b|\bich bin (?:(?:ein|eine|echte[rs]?) )*(?:mensch|person)\b|\bje suis (?:(?:une?|vraie?) )*(?:humain|personne)\b", re.I)
 _US = r"(?:i|we|someone|somebody|(?:a|my|our|one of our|one of my) (?:colleagues?|team|staff|technician|office)|ich|wir|jemand|(?:eine?|meine?|unsere?)[rn]? (?:kolleg(?:e|en|in)|mitarbeiter(?:in)?|team))"
 _PROMISES = re.compile(  # "I can email you the certificate", "a colleague will call you". Not "we can send a technician"
-    rf"\b{_US}(?:['’]ll| will| can| could)(?: (?:also|then|gladly|happily|quickly|just))* (?:e-?mail|call|phone|text|contact|reach out|get back|follow up|(?:send|forward)(?! (?:you )?(?:an?|the|our|one of our)? ?(?:technician|plumber|tech|someone|somebody|colleague|person|team)))\b|"
+    rf"\b{_US}(?:['’]ll| will| can| could)(?: (?:also|then|gladly|happily|quickly|just))* (?:e-?mail|call|phone|text|contact|reach out|get back|follow up|(?:send|forward)(?! (?:out )?(?:you )?(?:(?:an?|the|our|one of our) )?(?:[\w-]+ ){{0,2}}(?:technician|plumber|tech|someone|somebody|colleague|person|team)))\b|"
     r"\b(?:would you like|do you want|want|shall|should) (?:(?:me|us|someone|a colleague) to|i|we) (?:e-?mail|call|phone|text|contact|send you|forward)\b|"
     rf"\b(?:{_US} (?:kann|können|könnte|werde|werden|wird)|(?:kann|können|werde|werden|wird|soll|sollen) {_US})\b[^.!?\n]{{0,80}}\b(?:anrufen|zurückrufen|schicken|senden|zuschicken|zusenden|mailen|melden|kontaktieren)\b|"
     r"\b(?:schicke|sende|maile|rufe|schicken|senden|mailen|rufen) (?:ich|wir) (?:ihnen|sie)\b|"
@@ -192,6 +192,7 @@ def read_move(answer: str) -> Move:
         optional = {k: None for k, f in Move.model_fields.items() if type(None) in getattr(f.annotation, "__args__", ())} | {"language": "other", "calculation": []}
         if not sent.get("reply"):
             optional |= {"states_company_facts": False, "sources": []}
+        sent |= {"reply": re.sub("[\u00a0\u202f\u2009]", " ", sent["reply"]).replace("\u2011", "-")} if isinstance(sent.get("reply"), str) else {}  # some models write these, and the checks look for plain ones
         text = json.dumps({**optional, **sent})
     return Move.model_validate_json(text)
 
