@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 _DAYS = {"en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
          "de": ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
@@ -118,6 +118,12 @@ def american(zone: str) -> bool:
 
 def clock(at: datetime) -> str:
     return f"{(at.hour - 1) % 12 + 1}:{at:%M} {'AM' if at.hour < 12 else 'PM'}" if american(str(at.tzinfo)) else f"{at:%H:%M}"
+
+
+def day_and_month(day: date, language: str, us: bool) -> str:
+    lang = language if language in _MONTHS else "en"
+    month = _MONTHS[lang][day.month - 1]
+    return f"{month} {day.day}" if lang == "en" and us else f"{day.day}{'.' if lang == 'de' else ''} {month}"
 
 
 def when(at: datetime, language: str) -> str:

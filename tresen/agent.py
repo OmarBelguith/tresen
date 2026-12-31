@@ -17,15 +17,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .calendar import DAYS, HORIZON_DAYS, free_slots
-from .days import WEEKDAY, bare_weekday, named_days, next_week, wrong_weekday
+from .days import WEEKDAY, add_dates, in_next_week, named_days, wrong_weekday
 from .gateway import CapReached, Gateway, ModelUnavailable
-from .texts import american
+from .texts import american, day_and_month
 from .texts import text as fixed_text
 
 MAX_CALLS = 7
 MAX_OBJECTIONS = 3
 HISTORY = 40
-READY_DAYS = 4  # whose free times a caller's question brings along
+READY_DAYS = 5  # whose free times a caller's question brings along
 MAX_BOOKINGS = 3  # upcoming ones per conversation
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?<![\w/.-])(?:(?:\+|00|0)[\d ()/\-]{6,}\d|(?:1[ .-]?)?(?:\([2-9]\d\d\)|[2-9]\d\d)[ .-]?\d{3}[ .-]?\d{4}(?!\d))")  # the second kind is American
@@ -413,9 +413,17 @@ class _Desk:
             last.append(m["text"])
             if m["author"] != "visitor":
                 break
-        named = next_week(last[0], today) or {x for text in last for dates in named_days(text, today) for x in dates if x >= today}
-        coming = (today + timedelta(days=n) for n in range(15))
-        days = sorted(named or [x for x in coming if self.s.company["hours"].get(DAYS[x.weekday()]) and x.isoformat() not in self.s.company["closed"]])[:READY_DAYS]
+        def is_open(day: date) -> bool:
+            return bool(self.s.company["hours"].get(DAYS[day.weekday()])) and day.isoformat() not in self.s.company["closed"]
+
+        def soonest(dates: list[date]) -> date:  # "Thursday" is this one, unless nothing is free any more
+            return next((x for x in dates if any(self.slots(service, x, x) for service in self.s.services)), dates[0])
+
+        named = in_next_week(last[0], today)
+        if len(named) > 1:
+            named = {x for x in named if is_open(x)}
+        named = named or {soonest(ahead) for text in last for dates in named_days(text, today) if (ahead := [x for x in dates if x >= today])}
+        days = sorted(named or [x for x in (today + timedelta(days=n) for n in range(15)) if is_open(x)])[:READY_DAYS]
         by_length: dict[int, list[dict]] = {}
         for x in self.s.services:
             by_length.setdefault(x["minutes"], []).append(x)
@@ -457,7 +465,18 @@ class _Desk:
         self.shown += found + "\n"
         return found
 
+    def _with_dates(self, move: Move) -> str | None:
+        """A caller must hear which Thursday is meant. The code adds the date, and objects only when it cannot tell."""
+        if self.s.call and self.shown and _CLOCK.search(move.reply or ""):
+            language = move.language if move.language in LANGUAGES else "en"
+            move.reply, unclear = add_dates(move.reply, self.looked, self.s.now.date(), lambda x: day_and_month(x, language, american(self.s.company["timezone"])))
+            if unclear and not self.s.bookings:
+                return f"it is not clear which {unclear} is meant. Say the date with it."
+        return None
+
     def objection(self, move: Move) -> str | None:
+        if unclear := self._with_dates(move):
+            return unclear
         if move.move == "reply":
             return self._reply(move) if (move.reply or "").strip() else "the reply is empty."
         if move.move == "book":
@@ -607,8 +626,6 @@ class _Desk:
             return "you have not looked at the calendar for this answer. Look up the times first."
         if wrong := wrong_weekday(text, s.now.date()):
             return f"\"{wrong[0]}\" does not exist: {wrong[1]:%Y-%m-%d} is a {wrong[1]:%A}. Check which day the visitor means."
-        if s.call and not s.bookings and _CLOCK.search(text) and self.shown and (day := bare_weekday(text)):
-            return f"it is not clear which {day} is meant. Say the date with it, such as Thursday, January 7."
         if full := self._wrong_about_full_days(text):
             return full
         if other := self._passes_over_the_day(text):

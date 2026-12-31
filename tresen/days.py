@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 
 _WEEKDAYS = {name: number for number, names in enumerate((
@@ -54,16 +55,35 @@ def wrong_weekday(text: str, today: date) -> tuple[str, date] | None:
 _NEXT = re.compile(rf"\b(?:next|nächste[nrsm]?|kommende[nrsm]?) ({_any(_WEEKDAYS)})\b|\b({_any(_WEEKDAYS)}) (?:prochain|next week|nächste woche)\b", re.I)
 
 
-def bare_weekday(text: str) -> str:
-    """The first weekday that comes without its date."""
-    m = _BARE.search(_ON.sub(" ", _NAMED.sub(" ", text)))
-    return m[0] if m else ""
+_NEXT_WEEK = re.compile(r"\b(?:next week|(?:nächste|kommende)[nr]? woche|semaine prochaine)\b", re.I)
+_PART = re.compile(r" (?:morning|afternoon|evening|night|matin|après-midi|soir)\b", re.I)
 
 
-def next_week(text: str, today: date) -> set[date]:
+def add_dates(text: str, days: Iterable[date], today: date, written: Callable[[date], str]) -> tuple[str, str]:
+    """Puts its date behind each weekday that has none, if `days` holds just one such day. Also gives a weekday where that is unclear."""
+    there = {x for m in _ON.finditer(text) if (x := _date(m, today))}
+    dated = [m.span() for m in _NAMED.finditer(text)]
+    unclear = ""
+    for m in reversed(list(_BARE.finditer(text))):
+        if any(start <= m.start() < end for start, end in dated):
+            continue
+        meant = {x for x in days if x.weekday() == _WEEKDAYS[m[1].casefold()]}
+        if meant & there:
+            continue
+        if len(meant) != 1:
+            unclear = m[0]
+            continue
+        part = _PART.match(text, m.end())
+        at = part.end() if part else m.end()
+        text = f"{text[:at]}, {written(min(meant))}{text[at:]}"
+    return text, unclear
+
+
+def in_next_week(text: str, today: date) -> set[date]:
     """"Next Thursday" is the one after this Sunday, so on a Thursday it is not today."""
     monday = today + timedelta(days=7 - today.weekday())
-    return {monday + timedelta(days=_WEEKDAYS[(m[1] or m[2]).casefold()]) for m in _NEXT.finditer(text)}
+    days = {monday + timedelta(days=_WEEKDAYS[(m[1] or m[2]).casefold()]) for m in _NEXT.finditer(text)}
+    return days or {monday + timedelta(days=n) for n in range(7) if _NEXT_WEEK.search(text)}
 
 
 def named_days(text: str, today: date, ahead: int = 14) -> list[list[date]]:
