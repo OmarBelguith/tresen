@@ -91,6 +91,11 @@ def test_named_days():
     ("Tuesday, January 12, is fully booked, Wednesday is not.", "2027-01-12", False),
     ("Am Dienstag ist leider ausgebucht.", "2027-01-12", False),
     ("Mardi est complet.", "2027-01-12", False),
+    ("We don’t have any openings on Tuesday, but we have slots on Thursday.", "2027-01-12", False),
+    ("Am Dienstag haben wir leider keine Termine frei.", "2027-01-12", False),
+    ("Nous n'avons pas de créneau mardi.", "2027-01-12", False),
+    ("I don't have any information about parking on Tuesday.", None, True),
+    ("You don't have an appointment on Tuesday.", None, True),
     ("Tuesday morning is fully booked.", "2027-01-12", True),  # part of a day is left to the model
     ("We have no free times on Friday, January 15.", None, True),  # a closed day
     ("We have no free times on Sunday.", None, True),
