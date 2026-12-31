@@ -7,10 +7,11 @@ import { Calendar } from "./pages/calendar";
 import { Contacts } from "./pages/contacts";
 import { Inbox } from "./pages/inbox";
 import { Setup } from "./pages/setup";
+import { Today } from "./pages/today";
 import { SignIn } from "./pages/signin";
 import { Shell } from "./shell";
 
-const PAGES = { inbox: Inbox, calendar: Calendar, contacts: Contacts, setup: Setup };
+const PAGES = { today: Today, inbox: Inbox, calendar: Calendar, contacts: Contacts, setup: Setup };
 
 export function App() {
   const client = useQueryClient();

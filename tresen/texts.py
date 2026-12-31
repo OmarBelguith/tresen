@@ -50,6 +50,23 @@ _TEXTS = {
     "demo_busy": {
         "en": "The AI of this free demo is busy right now. Please try again in a minute, or pick one of the questions below. They always work.",
         "de": "Die KI dieser kostenlosen Demo ist gerade ausgelastet. Bitte versuchen Sie es in einer Minute noch einmal oder wählen Sie unten eine Frage. Die gehen immer."},
+    "summary_subject": {
+        "en": "{company} today. Waiting for you: {waiting}. Appointments: {today}",
+        "de": "{company} heute. Warten auf Sie: {waiting}. Termine: {today}",
+        "fr": "{company} aujourd'hui. En attente : {waiting}. Rendez-vous : {today}"},
+    "summary_hello": {"en": "Good morning,", "de": "Guten Morgen,", "fr": "Bonjour,"},
+    "summary_waiting": {"en": "Waiting for your answer", "de": "Warten auf Ihre Antwort", "fr": "Attendent votre réponse"},
+    "summary_today": {"en": "Today's appointments", "de": "Termine heute", "fr": "Rendez-vous d'aujourd'hui"},
+    "summary_learn": {
+        "en": "Your team answered these. You could teach the agent",
+        "de": "Das hat Ihr Team beantwortet. Sie könnten es dem Assistenten beibringen",
+        "fr": "Votre équipe y a répondu. Vous pourriez l'apprendre à l'assistant"},
+    "summary_more": {"en": "and {n} more", "de": "und {n} weitere", "fr": "et {n} de plus"},
+    "summary_visitor": {"en": "Someone without a name", "de": "Jemand ohne Namen", "fr": "Une personne sans nom"},
+    "summary_off": {
+        "en": "You can change the time of this email or switch it off under Front desk, Limits.",
+        "de": "Uhrzeit ändern oder abschalten können Sie in den Einstellungen unter Grenzen.",
+        "fr": "Vous pouvez changer l'heure de cet e-mail ou le désactiver dans Front desk, Limits."},
     "followup": {
         "en": "Hello {name},\n\nyou wrote to {company} recently. Is there anything we can still help with? You can continue here:\n{link}\n\n"
               "This is the only reminder we send.",

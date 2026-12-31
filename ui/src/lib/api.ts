@@ -16,9 +16,14 @@ export type FullConversation = Conversation & { messages: Message[]; bookings: B
 export type Service = { id?: number; name: string; minutes: number; price: string; details: string };
 export type Fact = { id?: number; title: string; text: string };
 export type Week = { elsewhere: [string, string][]; calendar_problem: string; hours: Record<string, [string, string][]>; closed: string[]; services: (Service & { id: number })[]; bookings: (Booking & { contact: Contact })[] };
+export type Today = {
+  waiting: { conversation: number; contact: Contact; asked: string; since: string; why: string; draft: boolean }[];
+  appointments: { id: number; conversation: number | null; service: string; start: string; end: string; contact: Contact }[];
+  to_learn: { conversation: number; asked: string; answer: string }[];
+};
 export type Settings = {
   name: string; slug: string; url: string; about: string; timezone: string; hours: Record<string, string[][]>; closed: string[]; parallel: number; notice_hours: number;
-  mode: Mode; language: "en" | "de" | "fr"; privacy_url: string; keep_days: number; followup_hours: number; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
+  mode: Mode; language: "en" | "de" | "fr"; privacy_url: string; keep_days: number; followup_hours: number; summary_at: string; cap_usd: number; services: Service[]; facts: Fact[]; spent_usd: number; mail_ready: boolean; unsent_mails: number;
   outside_ready: ("google" | "outlook")[]; outside: { kind: "google" | "outlook"; name: string; problem: string } | null;
 };
 export type Teammate = { id: number; name: string; email: string; role: string };

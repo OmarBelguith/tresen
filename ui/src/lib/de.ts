@@ -3,7 +3,7 @@
 export const de = {
   // pages and menus
   "Inbox": "Posteingang", "Calendar": "Kalender", "Contacts": "Kontakte", "Front desk": "Einstellungen",
-  "Search": "Suchen", "Find a customer or a page": "Kunden oder Seite suchen", "Nothing found.": "Nichts gefunden.", "Pages": "Seiten", "Customers": "Kunden",
+  "Today": "Heute", "Search": "Suchen", "Find a customer or a page": "Kunden oder Seite suchen", "Nothing found.": "Nichts gefunden.", "Pages": "Seiten", "Customers": "Kunden",
   "{n} need you": "{n} warten auf Sie", "Write as a customer": "Als Kunde schreiben", "Your account": "Ihr Konto", "Demo account": "Demo-Konto",
   "Look": "Darstellung", "Light": "Hell", "Dark": "Dunkel", "Like this device": "Wie dieses Gerät", "Language": "Sprache", "Sign out": "Abmelden",
   "Agent is live": "Assistent ist aktiv", "It answers and books by itself.": "Er antwortet und bucht selbst.",
@@ -15,6 +15,12 @@ export const de = {
   "Keep": "Zurück", "Back": "Zurück", "Close|dialog": "Schließen", "Contact": "Kontakt", "Open chat": "Chat öffnen", "Opening hours": "Öffnungszeiten",
   "More for {name}": "Mehr zu {name}", "now": "jetzt", "{n}m": "{n} Min.", "{n}h": "{n} Std.", "{from} to {to}": "{from} bis {to}",
   "New": "Neu", "Talking": "Im Gespräch", "Booked": "Gebucht", "Won": "Gewonnen", "Lost": "Verloren",
+
+  // today
+  "Waiting for your answer": "Warten auf Ihre Antwort", "Nobody is waiting.": "Niemand wartet.", "Today's appointments": "Termine heute", "Next appointments: {day}": "Nächste Termine: {day}",
+  "No appointments ahead.": "Keine Termine geplant.", "The agent could learn this": "Das könnte der Assistent lernen", "Your team answered these. Open one and choose “Teach the agent”.": "Das hat Ihr Team beantwortet. Öffnen Sie eine Frage und wählen Sie „Assistenten anlernen“.",
+  "Nothing new to learn.": "Nichts Neues zu lernen.", "Your team: {answer}": "Ihr Team: {answer}", "Get this by email every morning": "Jeden Morgen per E-Mail bekommen",
+  "Morning email": "E-Mail am Morgen", "Who waits, who comes today and what the agent could learn, on days you are open. Goes to the owner.": "Wer wartet, wer heute kommt und was der Assistent lernen könnte, an Tagen, an denen Sie geöffnet haben. Geht an den Inhaber.",
 
   // inbox
   "Draft to approve": "Entwurf prüfen", "Needs you": "Wartet auf Sie", "With the team": "Beim Team", "Closed": "Erledigt", "Open": "Offen", "For you": "Für Sie",

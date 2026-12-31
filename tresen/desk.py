@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import sqlalchemy as sa
 
 from . import db as d
+from . import today
 from .agent import EMAIL, PHONE, Decision, Situation, as_json, decide, from_json
 from .calendar import free_slots
 from .db import Company, CompanyBudget, Database, iso, parse
@@ -304,6 +305,36 @@ class Desk:
             self._mail(t, contact, company, text("followup", conversation["language"], name=contact["name"], company=company["name"],
                                                  link=self.link(company, conversation_id)))
             t.note("agent", "follow_up", conversation=conversation_id)
+
+    # ---------- the owner's morning ----------
+
+    def today(self, company_id: int) -> dict:
+        with self.db.company(company_id) as t:
+            return today.summary(t, self.clock())
+
+    def plan_summary(self, t: Company, user_id: int | None = None) -> None:
+        """The next email to each owner, or to one of them. Switched off, there is none."""
+        due = today.next_time(t.profile(), self.clock())
+        owners = t.c.scalars(sa.select(d.members.c.user_id).where(d.members.c.company_id == t.id, d.members.c.role == "owner")).all()
+        for number in owners if user_id is None else [user_id] if user_id in owners else []:
+            if due:
+                t.schedule("summary", number, due)
+            else:
+                t.unschedule("summary", number)
+
+    def send_summary(self, company_id: int, user_id: int, send: Callable[[str, str, str], None] | None) -> None:
+        """Goes straight out and is not stored, so that erasing a customer has no copy to miss."""
+        now = self.clock()
+        with self.db.company(company_id) as t:
+            company = t.profile()
+            to = t.c.scalar(sa.select(d.users.c.email).join(d.members, d.members.c.user_id == d.users.c.id)
+                            .where(d.members.c.company_id == company_id, d.members.c.role == "owner", d.users.c.id == user_id))
+            wanted = to and send and not company["demo_until"] and today.is_due(company, now)
+            letter = today.letter(company, today.summary(t, now), now, self.base_url) if wanted else None
+        if letter:
+            send(to, *letter)
+        with self.db.company(company_id) as t:
+            self.plan_summary(t, user_id)
 
     # ---------- the team's side ----------
 

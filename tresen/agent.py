@@ -110,6 +110,11 @@ def _whole(text: str) -> str:
     return " ".join(plain.split())
 
 
+def asks_for_a_person(text: str) -> bool:
+    """Whether that is all it says."""
+    return len(text) <= 120 and any(re.fullmatch(pattern, _whole(text)) for pattern in _PERSON.values())
+
+
 def without_a_model(s: Situation) -> Decision | None:
     """Someone who asks for a person gets one, and someone who asks what they are talking to is told."""
     said = _whole(s.messages[-1]["text"]) if s.messages and s.messages[-1]["author"] == "visitor" and len(s.messages[-1]["text"]) <= 120 else ""

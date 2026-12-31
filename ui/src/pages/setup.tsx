@@ -20,7 +20,8 @@ const SECTIONS: [string, Text, LucideIcon][] = [
   ["agent", "Agent", BotIcon], ["company", "Company", BuildingIcon], ["services", "Services", WrenchIcon], ["answers", "Answers", BookOpenIcon],
   ["hours", "Opening hours", ClockIcon], ["limits", "Limits", GaugeIcon], ["privacy", "Privacy", ShieldCheckIcon], ["calendar", "Calendar", CalendarDaysIcon], ["website", "Your website", CodeIcon], ["team", "Team", UsersIcon],
 ];
-const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "cap_usd", "services", "facts", "language", "privacy_url", "keep_days"] as const;
+const MORNING = ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00"];
+const SAVED = ["name", "about", "timezone", "hours", "closed", "parallel", "notice_hours", "mode", "followup_hours", "summary_at", "cap_usd", "services", "facts", "language", "privacy_url", "keep_days"] as const;
 /** The part a person can change, and with it the test for unsaved changes. */
 const picked = (s: Settings) => Object.fromEntries(SAVED.map((k) => [k, s[k]]));
 
@@ -132,6 +133,10 @@ export function Setup() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label={t("Monthly AI budget")}><Unit unit="USD"><Input type="number" min={0} step="any" required value={s.cap_usd} onChange={(e) => set({ cap_usd: Number(e.target.value) })} /></Unit></Field>
                 <Field label={t("Follow up after silence")} hint={t("One email to people who asked but did not book. 0 turns it off.")}><Unit unit={t("hours")}><Input type="number" min={0} max={720} required value={s.followup_hours} onChange={(e) => set({ followup_hours: Number(e.target.value) })} /></Unit></Field>
+                <Field label={t("Morning email")} hint={t("Who waits, who comes today and what the agent could learn, on days you are open. Goes to the owner.")}>
+                  <Select value={s.summary_at || "off"} onValueChange={(at) => set({ summary_at: at === "off" ? "" : at })}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="off">{t("Off")}</SelectItem>{[...new Set([...MORNING, ...(s.summary_at ? [s.summary_at] : [])])].sort().map((at) => <SelectItem key={at} value={at}>{clock(at)}</SelectItem>)}</SelectContent></Select>
+                </Field>
               </div>
             </Section>
 
