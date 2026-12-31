@@ -132,3 +132,32 @@ def test_the_prompt_lists_the_coming_days(db, desk, shop, script):
     script.plan({"reply": "Hello!"})
     desk.answer(shop, desk.start(shop, "Hi"))
     assert "Coming days: Tue 2027-01-12, Wed 2027-01-13" in script.asked[0][0]["content"]
+
+
+@pytest.mark.parametrize("asked, reply, fine", [
+    ("Can I come next Tuesday?", "We have openings on Monday, January 18 at 10:30 or 13:00.", False),
+    ("Geht es am Dienstag?", "Am Montag, 18. Januar ist um 10:30 Uhr etwas frei.", False),
+    ("Can I come on January 12?", "Wednesday at 10:30 is free.", False),
+    ("Can I come next Tuesday?", "Tuesday, January 12 at 10:30 is free.", True),
+    ("Can I come next Tuesday?", "Tuesday is full, but Monday, January 18 at 10:30 is free.", True),
+    ("Can I come next Tuesday?", "What is your name?", True),
+    ("Any day but not Tuesday", "Monday at 10:30 is free.", True),
+    ("Tuesday or Thursday?", "Monday at 10:30 is free.", True),
+    ("Can I come on Sunday?", "We are closed then. Monday at 10:30 is free.", True),
+    ("Can I come on January 8?", "Friday, January 15 at 10:30 is free.", True),  # that day is over
+    ("What is free?", "Monday at 10:30 is free.", True)])
+def test_times_are_offered_on_the_day_the_visitor_asked_for(asked, reply, fine):
+    checks = _Desk(situation(("visitor", asked)), True)
+    checks.shown = "Free start times"
+    assert (checks._passes_over_the_day(reply) is None) == fine
+
+
+def test_opening_hours_are_not_offered_times():
+    assert _Desk(situation(("visitor", "Are you open on Tuesday?")), True)._passes_over_the_day("We are open Monday to Friday, 9:00 to 18:00.") is None
+
+
+def test_the_model_is_sent_back_to_the_asked_day_only_once():
+    checks = _Desk(situation(("visitor", "Can I come next Tuesday?")), True)
+    checks.shown = "Free start times"
+    assert "Tuesday 2027-01-12" in checks._passes_over_the_day("Monday at 10:30 is free.")
+    assert checks._passes_over_the_day("Monday at 10:30 is free.") is None
