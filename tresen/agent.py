@@ -46,6 +46,12 @@ _FULL = re.compile(
     r"(?:n['’]t|\bnot) have (?:any?(?:thing)? )?(?:(?:free|open|available|more|other) )*(?:times?|slots?|spots?|openings?|availability|anything (?:free|open|available|left))\b|"
     r"\bausgebucht\b|\b(?:voll|komplett|vollständig) belegt\b|\bkeine?n? freien? (?:termine?|zeite?n?|plätze?)\b|\bnichts (?:mehr )?frei\b|\bkeine?n? (?:termine?|zeiten?|plätze?) (?:mehr )?(?:frei|verfügbar)\b|"
     r"\bcomplet\b|\baucune? (?:créneau|disponibilité|horaire|place)|\b(?:plus|pas) de (?:places?|créneaux?|disponibilités?)\b", re.I)
+_HAS_ROOM = re.compile(  # "we have openings on Wednesday", without a time. Not "we are open on Wednesday"
+    r"(?:\b(?:we|i|there)(?:['’](?:ve|s|re))?(?: do)?(?: have| has| is| are| can offer)?(?: got)?(?: [\w/-]+){0,5} |^(?:\W*(?:yes|sure|great|good news))?\W*)(?:openings?|slots?|spots?|availability|free times?|times? (?:available|free|open)|appointments? (?:available|free|open))\b|"
+    r"\b(?:is|are|looks?) (?:still |also |currently |wide )*(?:available|free|open for (?:booking|appointments?))\b|"
+    r"\b(?:haben|hätten|habe|gibt es|bieten) (?:[\w/-]+ ){0,6}(?:frei\w*|Termine?|Zeiten|Plätze?)\b|\b(?:ist|sind|wäre|wären) (?:[\w/-]+ ){0,4}(?:frei|verfügbar)\b|"
+    r"\b(?:avons|il y a) (?:[\w/-]+ ){0,5}(?:créneaux?|disponibilités?|places?)\b|\b(?:est|sont) (?:encore )?(?:libres?|disponibles?)\b", re.I)
+_MAYBE = re.compile(r"\?|\b(?:if|whether|no|ob|wenn|falls|si)\b", re.I)
 _PART_OF_DAY = re.compile(r"\b(?:mornings?|afternoons?|evenings?|noon|before|after|until|later|earlier|early|vormittags?|nachmittags?|morgens|abends?|früh\w*|vor|nach|ab|bis|matin|après|soir|avant|midi)\b", re.I)
 _CLAUSE = re.compile(rf"(?<=[.!?;])\s+|\n|\b(?:but|however|though|aber|jedoch|mais)\b|(?:,| [-–]) (?=(?:and |und |et )?(?:on |am )?{WEEKDAY})", re.I)
 _LEAVES_IT_OPEN = re.compile(  # "the earliest you have", "any time", "half an hour later". Not "ignore my last message"
@@ -626,6 +632,19 @@ class _Desk:
                     return f"there are free times on {looked[0]:%A %Y-%m-%d}. Offer them, or say which part of the day is full."
         return None
 
+    def _wrong_about_room(self, text: str) -> str | None:
+        """'We have openings on Wednesday' is a promise too, also without a time."""
+        for clause in _CLAUSE.split(text):
+            if not _HAS_ROOM.search(clause) or _CLOCK.search(clause) or _MAYBE.search(clause) or _NOT.search(clause) or _FULL.search(clause):
+                continue
+            for dates in named_days(clause, self.s.now.date()):
+                looked = [x for x in dates if x in self.looked]
+                if dates and not looked:
+                    return f"you have not looked at the calendar for {dates[0]:%A %Y-%m-%d} in this answer. Look up the times first, or ask without saying that there are openings."
+                if looked and not any(any(self.looked[x]) for x in looked):
+                    return f"there are no free times on {looked[0]:%A %Y-%m-%d}. Say so, or offer another day."
+        return None
+
     def _passes_over_the_day(self, text: str) -> str | None:
         """Times on Monday for someone who asked for Tuesday, without a word about Tuesday. Said once: the model may have a reason."""
         today = self.s.now.date()
@@ -666,6 +685,8 @@ class _Desk:
             return f"\"{wrong[0]}\" does not exist: {wrong[1]:%Y-%m-%d} is a {wrong[1]:%A}. Check which day the visitor means."
         if full := self._wrong_about_full_days(text):
             return full
+        if room := self._wrong_about_room(text):
+            return room
         if other := self._passes_over_the_day(text):
             return other
         listed = _amounts(company)

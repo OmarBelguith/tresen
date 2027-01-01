@@ -161,3 +161,28 @@ def test_the_model_is_sent_back_to_the_asked_day_only_once():
     checks.shown = "Free start times"
     assert "Tuesday 2027-01-12" in checks._passes_over_the_day("Monday at 10:30 is free.")
     assert checks._passes_over_the_day("Monday at 10:30 is free.") is None
+
+
+@pytest.mark.parametrize("reply, looked_at, fine", [
+    ("Sure, we have openings on Wednesday. Would you like a furnace tune-up or an AC tune-up?", None, False),
+    ("Good news, we have puncture repair slots on Wednesday, January 13.", None, False),
+    ("Good news, we have puncture repair slots on Wednesday, January 13.", "2027-01-13", True),
+    ("Yes, Wednesday is available.", None, False),
+    ("Yes, Friday, January 15 is free.", "2027-01-15", False),  # a closed day
+    ("Am Mittwoch haben wir noch freie Termine.", None, False),
+    ("Ja, der Mittwoch ist noch frei.", None, False),
+    ("Nous avons des créneaux mercredi.", None, False),
+    ("We are open on Wednesday.", None, True),
+    ("Would you like me to check Wednesday?", None, True),
+    ("Is Wednesday free for you?", None, True),
+    ("Let me know if Wednesday is free.", None, True),
+    ("We have no openings on Wednesday.", "2027-01-13", True),  # the other check looks at this
+    ("Wednesday is our busiest day.", None, True),
+    ("We have openings. Which day works for you?", None, True)])
+def test_a_day_has_room_only_if_the_calendar_says_so(reply, looked_at, fine):
+    s = situation(("visitor", "Wednesday?"))
+    s.company = {**s.company, "closed": ["2027-01-15"]}
+    checks = _Desk(s, True)
+    if looked_at:
+        checks.look_up(Move.model_validate({**EMPTY, "move": "look_up_times", "service_id": 1, "from_date": looked_at, "to_date": looked_at}))
+    assert (checks._wrong_about_room(reply) is None) == fine
