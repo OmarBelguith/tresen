@@ -105,6 +105,16 @@ _SAYS_WE_DO_NOT = re.compile(  # what the company does, not when: "we have no ti
     r"\bnous ne (?!sommes|savons|avons)\w+ (?:pas|que|plus)\b", re.I)
 _LIMIT = re.compile(r"\b(?:no|not|only|cannot|never|without|except|nicht|kein\w*|nur|ausschließlich|ohne|außer|pas|aucune?|seulement|uniquement|sauf|ne)\b|n['’]t\b", re.I)
 _ASKS_FOR_A_PERSON = {"en": "Asks for a person.", "de": "Möchte mit einem Menschen sprechen.", "fr": "Demande à parler à une personne."}
+# Someone who gets nowhere, but does not ask for a person. The first kind is enough once, the second when it comes twice.
+_IN_CIRCLES = {
+    "en": re.compile(r"\b(?:going|talking|running|go) (?:around |round )?in circles\b|\bsame (?:(?:answer|reply|response|question)s? again|(?:answer|thing|reply|response|question)s? (?:over and over|every time|as before))\b|\b(?:you(?:'re| are)? )?(?:keep|just keep) (?:repeating|saying|asking|telling me) (?:yourself|the same|that)\b|\b(?:you(?:'re| are) repeating yourself|you (?:already (?:said|told me) that|(?:said|told me) that (?:already|before))|(?:this is|you(?:'re| are)) (?:getting us nowhere|going nowhere|useless|no help))\b", re.I),
+    "de": re.compile(r"\b(?:drehen|dreht) (?:uns|sich|es sich)? ?(?:hier |doch |nur |ja )*im kreis\b|\b(?:schon wieder|immer wieder|immer|wieder) (?:die|das) ?(?:selbe|gleiche)n?\b|\b(?:sie|du) wiederhol(?:en|st) (?:sich|dich)\b|\bdas (?:haben sie|hast du) (?:schon|bereits) gesagt\b|\bdas bringt (?:so |doch |hier )?nichts\b", re.I),
+    "fr": re.compile(r"\btourn(?:e|ons) en rond\b|\b(?:toujours|encore) la même (?:réponse|chose|question)\b|\b(?:vous vous répétez|tu te répètes|vous l'avez déjà dit)\b", re.I)}
+_NO_HELP = {
+    "en": re.compile(r"\bnot what i(?:'m| am|'ve| have)? ?(?:was )?(?:asked|asking|meant|said|mean|wanted)\b|\b(?:didn'?t|doesn'?t|don'?t|did not|does not|do not|not|haven'?t|still) (?:really |even )?(?:answer(?:ed|ing)?|read(?:ing)?|listen(?:ing)?)(?: to)? (?:my question|the question|what i|me)\b|\byou(?:'re| are)? (?:still |just |really )*(?:don'?t|do not|didn'?t|not) (?:get|getting|understand|understanding|listen|listening)(?: (?:it|me|this|that|what i\b.*))?[ .!?]*$|\b(?:(?:that|this|it) (?:still |really )?(?:doesn'?t|does not|didn'?t|did not|isn'?t|is not|won'?t)|(?:that|this|it)'s not) (?:really |even )?(?:help|helpful|helping)(?: me| at all| either)*[ .!]*$|\byou (?:mis(?:understood|understand)|got (?:it|that|me) wrong)\b", re.I),
+    "de": re.compile(r"\b(?:das )?(?:habe|hab) ich (?:doch |so |gar |aber |auch )*nicht (?:gefragt|gemeint|gesagt|gewollt)\b|\b(?:das )?(?:war|ist|beantwortet) (?:doch |aber |immer noch |leider )*nicht meine frage\b|\bmeine frage (?:ist|wurde|war) (?:damit |immer noch |noch |leider )*nicht beantwortet\b|\b(?:sie|du) versteh(?:en|st) (?:mich |es |das |meine frage )?(?:einfach |immer noch |doch |leider )*nicht\b|\bdas hilft (?:mir )?(?:so |leider |aber |auch |immer noch )*nicht\b|\b(?:sie haben|du hast) mich (?:falsch|nicht richtig|nicht) verstanden\b", re.I),
+    "fr": re.compile(r"\bce n'est pas (?:ma question|ce que (?:j'ai (?:demandé|dit)|je (?:demande|voulais|veux)))\b|\b(?:vous ne (?:me )?comprenez (?:toujours )?pas|tu ne (?:me )?comprends (?:toujours )?pas|vous ne répondez pas|vous m'avez mal compris)\b|\b(?:ça|cela) ne (?:m'aide|répond) pas\b", re.I)}
+_GOES_IN_CIRCLES = {"en": "Gets nowhere with the agent's answers.", "de": "Kommt mit den Antworten des Assistenten nicht weiter.", "fr": "N'avance pas avec les réponses de l'assistant."}
 _BOTH = re.compile(r"\b(?:both|beide\w*|les deux)\b", re.I)
 _NAME = re.compile(r"[^\n.:;!?]{1,60}(?:\.[^\n.:;!?]{1,30})?")  # room for "Dr. Weber", not for a sentence the agent would read as an instruction
 
@@ -132,8 +142,33 @@ def asks_for_a_person(text: str) -> bool:
     return len(text) <= 120 and any(re.fullmatch(pattern, _whole(text)) for pattern in _PERSON.values())
 
 
+def _got_nowhere(text: str, patterns: dict[str, re.Pattern]) -> str | None:
+    """The language in which a short message says so. In a long one there is more to answer."""
+    return next((name for name, pattern in patterns.items() if len(text) <= 200 and pattern.search(text.replace("’", "'").strip())), None)
+
+
+def says_it_did_not_help(text: str) -> bool:
+    return bool(_got_nowhere(text, _IN_CIRCLES) or _got_nowhere(text, _NO_HELP))
+
+
+def _in_circles(s: Situation) -> str | None:
+    """Counts from where a person last came in, so that a chat given back to the agent starts afresh."""
+    fresh = 0
+    for i, m in enumerate(s.messages):
+        if m["author"] == "person" or (m.get("detail") or {}).get("move") == "hand_over":
+            fresh = i + 1
+    now = s.messages[fresh:]
+    if not any(m["author"] == "agent" for m in now):
+        return None  # nothing was answered yet
+    said = [m["text"] for m in now if m["author"] == "visitor"]
+    if found := _got_nowhere(said[-1], _IN_CIRCLES):
+        return found
+    found = _got_nowhere(said[-1], _NO_HELP)
+    return found if found and any(says_it_did_not_help(x) for x in said[-3:-1]) else None
+
+
 def without_a_model(s: Situation) -> Decision | None:
-    """Someone who asks for a person gets one, and someone who asks what they are talking to is told."""
+    """Someone who asks for a person or gets nowhere gets a person, and someone who asks what they are talking to is told."""
     said = _whole(s.messages[-1]["text"]) if s.messages and s.messages[-1]["author"] == "visitor" and len(s.messages[-1]["text"]) <= 120 else ""
     everything = "\n".join(m["text"] for m in s.messages if m["author"] == "visitor")
     for patterns, asks_for_one in ((_PERSON, True), (_A_MACHINE, False)):
@@ -145,6 +180,8 @@ def without_a_model(s: Situation) -> Decision | None:
         if asks_for_one:
             return Decision("hand_over", language, reason=_ASKS_FOR_A_PERSON.get(s.company.get("language"), _ASKS_FOR_A_PERSON["en"]))
         return Decision("reply", language, fixed_text("i_am_ai", language, s.call, company=s.company["name"]))
+    if said and (language := _in_circles(s)):
+        return Decision("hand_over", language, reason=_GOES_IN_CIRCLES.get(s.company.get("language"), _GOES_IN_CIRCLES["en"]))
     return None
 
 
