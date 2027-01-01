@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import sqlalchemy as sa
 
 from . import db as d
-from .agent import asks_for_a_person
+from .agent import asks_for_a_person, says_it_did_not_help
 from .calendar import DAYS
 from .db import Company, iso, parse
 from .texts import clock, text, when
@@ -63,7 +63,7 @@ def _to_learn(t: Company, now: datetime) -> list[dict]:
         handed_over = any(x["detail"].get("move") == "hand_over" for x in chat[:by_team])
         if any(x["detail"].get("fact") for x in chat):
             continue
-        question = next((x["text"] for x in reversed(chat[:by_team]) if x["author"] == "visitor" and not asks_for_a_person(x["text"])), "")
+        question = next((x["text"] for x in reversed(chat[:by_team]) if x["author"] == "visitor" and not asks_for_a_person(x["text"]) and not says_it_did_not_help(x["text"])), "")
         if question and (handed_over or "?" in question):
             found.append({"conversation": number, "asked": _short(question), "answer": _short(chat[by_team]["text"])})
     return found
